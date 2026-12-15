@@ -353,7 +353,7 @@ document.addEventListener('change', async e => {
   else if (d.dsel) { t.checked ? D.ids.add(d.dsel) : D.ids.delete(d.dsel); render(); } else if (t.name === 'dvt') { D.vt = v; render(); } else if (i === 'dfrom' || i === 'dto') { D[i.slice(1)] = v; D.ids = new Set(pool().map(b => b.id)); render(); } else if (i === 'dd' && v) { D.d = v; render(); } else if (/^d[di]l\d$/.test(i)) { D[i.slice(1, 3)][+i[3]] = v; render(); } else if (i === 'dvn') { D.vn = norm(v); render(); } else if (i === 'dfee') { D.fee = v; render(); }
   else if (i === 'fxl' && t.files[0]) run(async () => { toast('Reading workbook…'); const R = await readWorkbook(await t.files[0].arrayBuffer()); applyImport(R); V.imp = { b: R.b, c: R.c, skipped: R.skipped }; render(); toast('Workbook loaded.'); }); else if (i === 'fbk' && t.files[0]) run(async () => { const n = takeAll(JSON.parse(await t.files[0].text())); render(); toast(n + ' records added or updated.'); });
 });
-let rq; onChange = () => { clearTimeout(rq); rq = setTimeout(() => { if (!$('#app').hidden && !['rate'].includes(V.tab) && !$('#dlg').open && !(V.tab === 'inv' && V.draft) && !(document.activeElement.dataset && 'combo' in document.activeElement.dataset)) render(); }, 60); };
+let rq; onChange = () => { clearTimeout(rq); rq = setTimeout(() => { if (!$('#app').hidden && !['rate', 'data'].includes(V.tab) && !$('#dlg').open && !(V.tab === 'inv' && V.draft) && !(document.activeElement.dataset && 'combo' in document.activeElement.dataset)) render(); }, 60); };
 const open = () => { $('#gate').hidden = true; $('#app').hidden = false; V.tab = isAdmin() && !clients().length ? 'data' : 'cal'; V.sel.clear(); V.draft = null; render(); syncLabel(); };
 
 /* ---------- double bookings ---------- */
