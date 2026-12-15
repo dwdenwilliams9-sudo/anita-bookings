@@ -1,6 +1,6 @@
 /* Screens */
 'use strict';
-const V = { tab: 'cal', cal: innerWidth < 700 ? 'day' : 'week', d: today(), q: '', from: '', to: '', st: 'all', sel: new Set(), pg: 0, cq: '', cpg: 0, iv: null, draft: null, sn: '', sf: '', sto: today(), so: false, sdt: true, imp: null, ph: '' };
+const V = { tab: 'cal', cal: innerWidth < 700 ? 'day' : 'week', d: today(), q: '', from: '', to: '', st: 'all', sel: new Set(), pg: 0, cq: '', cpg: 0, iv: null, draft: null, sn: '', sf: '', sto: today(), so: false, sdt: true, imp: null, ph: '', cs: '' };
 try { Object.assign(V, JSON.parse(localStorage.getItem('ab-view') || '{}')); } catch { }
 const remember = () => { try { localStorage.setItem('ab-view', JSON.stringify({ cal: V.cal })); } catch { } };
 const TABS = [['cal', 'Calendar'], ['tx', 'Transactions'], ['inv', 'Invoices'], ['stm', 'Statements'], ['cli', 'Clients'], ['rate', 'Rates & setup'], ['data', 'Data Input'], ['usr', 'Users'], ['aud', 'Audit trail']], ADMIN_TABS = ['rate', 'data', 'usr', 'aud'];
@@ -36,7 +36,21 @@ function dayCol(d, list, col) {
     return bar(x.b) + `;top:${top}px;height:${h}px;left:${x.c / x.n * 100}%;width:calc(${100 / x.n}% - 3px)"><b>${esc(x.b.cl)}</b><span>${x.b.t} ${esc(x.b.py || 'No physio')}</span><span>${esc(desc(x.b))}</span><em>${x.b.st === 'x' ? 'Cancelled' : money(due(x.b)) + ' · ' + STN[status(x.b)]}</em></button>`;
   }).join('')}</div>`;
 }
+/* Name search on the calendar: every booking from 12 months ago onwards. All words typed must be in the client's name, in any order. */
+const yearAgo = () => { const t = today(), y = +t.slice(0, 4) - 1; return y + (t.slice(5) === '02-29' ? '-02-28' : t.slice(4)); };
+function findNames() {
+  const w = fold(V.cs).split(' ').filter(Boolean), from = yearAgo(), t = today(), l = bookings().filter(b => !b.f && (!V.ph || b.py === V.ph) && (V.csn === V.cs ? b.cl === V.cs : (f => w.every(x => f.includes(x)))(fold(b.cl))));
+  const k = b => b.d + (b.t || '99'), up = l.filter(b => b.d >= t).sort((a, b) => k(a) < k(b) ? -1 : 1), past = l.filter(b => b.d < t && b.d >= from).sort((a, b) => k(a) < k(b) ? 1 : -1);
+  const names = {}; [...up, ...past].forEach(b => names[b.cl] = (names[b.cl] || 0) + 1); const nm = Object.entries(names).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])), old = l.length - up.length - past.length, MAX = 300;
+  const tbl = (h, x, none) => { const c = x.filter(b => b.st === 'x').length; return `<h2>${h}: ${x.length - c}${c ? ` <small>and ${c} cancelled</small>` : ''}</h2>${x.length ? `<div class="scroll"><table class="tbl stack"><thead><tr><th>Date<th>Time<th>Client<th>Physio<th>Services<th class="n">To pay<th>Status</tr></thead><tbody>${x.slice(0, MAX).map(b => `<tr><td><button class="lnk" data-a="day" data-v="${b.d}" title="Show this day on the calendar">${DN[toD(b.d).getDay()]} ${fd(b.d)}</button><td>${b.t ? b.t + (b.e ? '–' + b.e : '') : ''}<td><button class="lnk" data-a="edit" data-v="${b.id}" title="Open booking">${esc(b.cl)}</button><td>${esc(b.py)}<td>${esc(desc(b))}<td class="n">${money(due(b))}<td>${pill(b)}</tr>`).join('')}</tbody></table></div>${x.length > MAX ? `<p class="sub">The first ${MAX} are shown. Type more of the name to narrow the list.</p>` : ''}` : `<p class="sub">${none}</p>`}`; };
+  const none = !up.length && !past.length;
+  return `${nm.length > 1 ? `<div class="row names"><span>${nm.length} names match:</span>${nm.slice(0, 12).map(([n, c]) => `<button class="quiet" data-a="cname" data-v="${esc(n)}">${esc(n)} (${c})</button>`).join('')}</div>` : ''}
+  ${none ? `<p class="empty">No bookings from ${fd(from)} onwards for “${esc(V.cs.trim())}”${V.ph ? ' with ' + esc(V.ph) : ''}. Check the spelling, or type only part of the name.</p>` : tbl('Upcoming bookings', up, 'None booked from today onwards.') + tbl('Past 12 months', past, `None since ${fd(from)}.`)}
+  ${old ? `<p class="sub">${old} older ${old === 1 ? 'booking is' : 'bookings are'} on the Transactions tab.</p>` : ''}`;
+}
 function cal() {
+  const box = `<input type="search" id="cse" placeholder="Search a name" value="${esc(V.cs)}" aria-label="Search bookings by name" autocomplete="off">`, phs = `<select id="calph" aria-label="Physio">${opt('', 'All physios', V.ph)}${physios().map(p => opt(p, p, V.ph)).join('')}</select>`;
+  if (fold(V.cs).length > 1) return `<div class="bar"><h1>Bookings by name</h1><div class="row">${box}${phs}<button data-a="csx">Back to calendar</button></div></div>${findNames()}`;
   const all = bookings().filter(b => !b.f && (!V.ph || b.py === V.ph)), by = {}; all.forEach(b => (by[b.d] = by[b.d] || []).push(b));
   const mon = addD(V.d, -((toD(V.d).getDay() + 6) % 7)), days = V.cal === 'day' ? [V.d] : Array.from({ length: 7 }, (_, i) => addD(mon, i));
   const title = V.cal === 'day' ? DN[toD(V.d).getDay()] + ' ' + fd(V.d) : V.cal === 'week' ? +days[0].slice(8) + ' ' + MN[+days[0].slice(5, 7) - 1] + ' – ' + fd(days[6]) : toD(V.d).toLocaleString('en-ZA', { month: 'long', year: 'numeric' });
@@ -55,7 +69,7 @@ function cal() {
   }
   const t = days.flatMap(d => by[d] || []).filter(b => b.st !== 'x');
   return `<div class="bar"><h1>${title}</h1><div class="seg">${['day', 'week', 'month'].map(k => `<button data-a="view" data-v="${k}" aria-pressed="${V.cal === k}">${k[0].toUpperCase() + k.slice(1)}</button>`).join('')}</div>
-  <div class="row"><button data-a="nav" data-v="-1" aria-label="Previous">‹</button><button data-a="nav" data-v="0">Today</button><button data-a="nav" data-v="1" aria-label="Next">›</button><input type="date" id="cald" value="${V.d}" aria-label="Go to date"><select id="calph" aria-label="Physio">${opt('', 'All physios', V.ph)}${physios().map(p => opt(p, p, V.ph)).join('')}</select></div></div>
+  <div class="row"><button data-a="nav" data-v="-1" aria-label="Previous">‹</button><button data-a="nav" data-v="0">Today</button><button data-a="nav" data-v="1" aria-label="Next">›</button><input type="date" id="cald" value="${V.d}" aria-label="Go to date">${phs}${box}</div></div>
   ${clashBar()}${V.cal === 'day' && holiday(V.d) ? `<p class="note">${esc(holiday(V.d))}: the after-hours rate applies to foreign athletes only.</p>` : ''}${body}
   ${V.cal !== 'month' ? `<p class="sum">${t.length} ${t.length === 1 ? 'session' : 'sessions'} · to pay ${money(t.reduce((a, b) => a + due(b), 0))} · outstanding ${money(t.reduce((a, b) => a + out(b), 0))}. Tap an open slot to book.</p>` : ''}`;
 }
@@ -270,7 +284,7 @@ function saveBooking(extra = {}) {
   const list = [b], n = E.isNew ? +$('#brep').value : 1; let note = '';
   for (let i = 1; i < n; i++) { const d = addD(b.d, i * 7); if (dayKind(d, b.t) !== dayKind(b.d, b.t) && services().some(s => E.q[s.id] && s.rule !== 'all')) { note = ' Weeks on a public holiday were left out, because another rate applies.'; continue; } list.push({ ...b, id: newId(d), d, pd: 0, m: '', rd: '', rn: '' }); }
   if (E.isNew || b.st !== was.st || ['d', 't', 'e', 'py'].some(f => (b[f] || '') !== (was[f] || ''))) { const bad = list.flatMap(x => clashOf(x).map(o => [x, o])); if (bad.length) return clashPop(bad); }
-  saveC(); put('b', list); if (E.isNew) { V.d = b.d; V.tab = 'cal'; } closeD(); render(); toast((E.isNew ? (list.length > 1 ? list.length + ' sessions booked for ' : 'Booked ') : 'Saved ') + c.n + '.' + note); return b.id;
+  saveC(); put('b', list); if (E.isNew) { V.d = b.d; V.tab = 'cal'; V.cs = ''; } closeD(); render(); toast((E.isNew ? (list.length > 1 ? list.length + ' sessions booked for ' : 'Booked ') : 'Saved ') + c.n + '.' + note); return b.id;
 }
 const newId = d => d.slice(0, 7).replace('-', '') + '-' + uid();
 const ownPy = () => U && physios().includes(U.n) ? U.n : '';
@@ -300,7 +314,8 @@ let ASK; function ask(t, body, yes, f) { ASK = f; dlg(t, `<p>${body}</p>`, `<but
 const run = async (f, b) => { if (b) b.disabled = true; try { await f(); } catch (e) { console.error(e); toast(e.message || 'Something went wrong', 1); } if (b && b.isConnected) b.disabled = false; };
 const cur = () => S.i[V.iv];
 const A = {
-  tab: v => { V.tab = v; V.iv = null; render(); scrollTo(0, 0); }, view: v => { V.cal = v; remember(); render(); }, day: v => { V.d = v; V.cal = 'day'; render(); },
+  csx: () => { V.cs = ''; render(); }, cname: v => { V.cs = V.csn = v; render(); },
+  tab: v => { V.tab = v; V.iv = null; V.cs = ''; render(); scrollTo(0, 0); }, view: v => { V.cal = v; remember(); render(); }, day: v => { V.d = v; V.cal = 'day'; V.cs = ''; render(); },
   nav: v => { if (v === '0') V.d = today(); else if (V.cal === 'month') { const d = toD(V.d.slice(0, 8) + '01'); d.setMonth(d.getMonth() + +v); V.d = iso(d); } else V.d = addD(V.d, v * (V.cal === 'week' ? 7 : 1)); render(); },
   slot: (v, el, e) => { const y = e.clientY - el.getBoundingClientRect().top, m = Math.floor((H0 * 60 + y / PX * 60) / 30) * 30; bookDlg(blank({ d: v, t: m2t(m), py: el.dataset.p || V.ph || ownPy() }), true); },
   book: () => bookDlg(blank({ t: '08:00', py: V.ph || ownPy() }), true), edit: v => S.b[v] && bookDlg(S.b[v]), close: closeD, askok: () => { closeD(); ASK(); },
@@ -372,7 +387,7 @@ document.addEventListener('pick', e => {
 });
 document.addEventListener('input', e => {
   const i = e.target.id, v = e.target.value, d = e.target.dataset;
-  if (i === 'auq') { V.auq = v; V.apg = 0; render(); } else if (i === 'txq') { V.q = v; V.pg = 0; render(); } else if (i === 'cq') { V.cq = v; V.cpg = 0; render(); } else if (i === 'bco') calc();
+  if (i === 'auq') { V.auq = v; V.apg = 0; render(); } else if (i === 'txq') { V.q = v; V.pg = 0; render(); } else if (i === 'cse') { V.cs = v; V.csn = null; render(); } else if (i === 'cq') { V.cq = v; V.cpg = 0; render(); } else if (i === 'bco') calc();
   else if (d.rate) { E.r[d.rate] = P(v); calc(); } else if (d.rr) { E.rest[d.rr].q = 1; E.rest[d.rr].r = P(v); calc(); } else if (d.rn) { const n = norm(v); n ? E.rest[d.rn].n = n : delete E.rest[d.rn].n; calc(); }
 });
 document.addEventListener('change', async e => {
@@ -388,7 +403,7 @@ document.addEventListener('change', async e => {
   else if (i === 'fxl' && t.files[0]) run(async () => { toast('Reading workbook…'); const R = await readWorkbook(await t.files[0].arrayBuffer()); applyImport(R); V.imp = { b: R.b, c: R.c, up: Object.keys(R.up).length, skipped: R.skipped }; render(); toast('Workbook loaded.'); }); else if (i === 'fbk' && t.files[0]) run(async () => { const n = takeAll(JSON.parse(await t.files[0].text())); render(); toast(n + ' records added or updated.'); });
 });
 let rq; onChange = () => { clearTimeout(rq); rq = setTimeout(() => { if (!$('#app').hidden && !['rate', 'data'].includes(V.tab) && !$('#dlg').open && !(V.tab === 'inv' && V.draft) && !(document.activeElement.dataset && 'combo' in document.activeElement.dataset)) render(); }, 60); };
-const open = () => { $('#gate').hidden = true; $('#gate').innerHTML = ''; $('#app').hidden = false; V.tab = isAdmin() && !clients().length ? 'data' : 'cal'; V.sel.clear(); V.draft = null; render(); syncLabel(); };
+const open = () => { $('#gate').hidden = true; $('#gate').innerHTML = ''; $('#app').hidden = false; V.tab = isAdmin() && !clients().length ? 'data' : 'cal'; V.sel.clear(); V.draft = null; V.cs = ''; render(); syncLabel(); };
 
 /* ---------- double bookings ---------- */
 function clashPop(bad) {
