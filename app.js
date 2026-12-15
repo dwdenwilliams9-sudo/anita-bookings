@@ -52,7 +52,7 @@ function cal() {
   const t = days.flatMap(d => by[d] || []).filter(b => b.st !== 'x');
   return `<div class="bar"><h1>${title}</h1><div class="seg">${['day', 'week', 'month'].map(k => `<button data-a="view" data-v="${k}" aria-pressed="${V.cal === k}">${k[0].toUpperCase() + k.slice(1)}</button>`).join('')}</div>
   <div class="row"><button data-a="nav" data-v="-1" aria-label="Previous">‹</button><button data-a="nav" data-v="0">Today</button><button data-a="nav" data-v="1" aria-label="Next">›</button><input type="date" id="cald" value="${V.d}" aria-label="Go to date"><select id="calph" aria-label="Physio">${opt('', 'All physios', V.ph)}${physios().map(p => opt(p, p, V.ph)).join('')}</select></div></div>
-  ${V.cal === 'day' && holiday(V.d) ? `<p class="note">${esc(holiday(V.d))}: after-hours rates apply.</p>` : ''}${body}
+  ${V.cal === 'day' && holiday(V.d) ? `<p class="note">${esc(holiday(V.d))}: the after-hours rate applies to foreign athletes only.</p>` : ''}${body}
   ${V.cal !== 'month' ? `<p class="sum">${t.length} ${t.length === 1 ? 'session' : 'sessions'} · to pay ${money(t.reduce((a, b) => a + due(b), 0))} · outstanding ${money(t.reduce((a, b) => a + out(b), 0))}. Tap an open slot to book.</p>` : ''}`;
 }
 
@@ -141,7 +141,7 @@ const cats = () => [...new Set(services().map(s => s.cat).filter(Boolean))];
 /* ---------- rates and setup ---------- */
 function rate() {
   const L = letter(), y = +V.d.slice(0, 4);
-  return `<div class="bar"><h1>Rates &amp; setup</h1></div><h2>List of services</h2><p class="lead">Rates include VAT, per session. A change applies to new bookings only.</p>
+  return `<div class="bar"><h1>Rates &amp; setup</h1></div><h2>List of services</h2><p class="lead">Rates include VAT, per session. A change applies to new bookings only. After-hours rates are for foreign athletes; every other client pays the normal rate at all hours.</p>
   <div class="scroll"><table class="tbl edit"><thead><tr><th>Type of service<th>Frequency<th>Category<th>Rate (R)<th>Minutes<th>Applies<th>DATA column<th></tr></thead><tbody>${services().map((s, i) => `<tr data-svc="${i}"><td><input data-k="n" value="${esc(s.n)}" aria-label="Service"><td><input data-k="f" value="${esc(s.f)}" aria-label="Frequency"><td><input data-k="cat" value="${esc(s.cat)}" aria-label="Category"><td><input data-k="r" inputmode="decimal" value="${s.r}" aria-label="Rate"><td><input data-k="d" inputmode="numeric" value="${s.d}" aria-label="Minutes"><td><select data-k="rule" aria-label="Applies">${opt('normal', 'Mon–Fri 8:00–17:00', s.rule)}${opt('after', 'Weekends and public holidays', s.rule)}${opt('all', 'All hours', s.rule)}</select><td><select data-k="c" aria-label="DATA column">${COLS.map(c => opt(c[0], c[1].trim(), s.c)).join('')}</select><td><button class="quiet" data-a="svcdel" data-v="${i}">Remove</button></tr>`).join('')}</tbody></table></div>
   <div class="row"><button class="pri" data-a="svcsave">Save services</button><button data-a="svcadd">Add a service</button></div>
   <div class="two"><section class="card"><h2>Physios</h2><label>One name per line <textarea id="phys" rows="6">${esc(physios().join('\n'))}</textarea></label><label>Standard VAT rate (%) <input id="vat" inputmode="decimal" value="${vatRate()}"></label><h2>Public holidays ${y}</h2><ul class="hol">${Object.entries(holidays(y)).sort().map(([d, n]) => `<li>${DN[toD(d).getDay()]} ${fd(d)}: ${esc(n)}</li>`).join('')}</ul><label>Extra days, such as an election day (one per line: 2027-01-31 Name) <textarea id="hols" rows="3">${esc(cfg('hols', []).map(h => h.d + ' ' + h.n).join('\n'))}</textarea></label><button class="pri" data-a="setsave">Save</button></section>
@@ -202,13 +202,14 @@ function bookDlg(b, isNew) {
   drawSvc();
 }
 function allowed(s) { const k = dayKind(E.d, E.t); return s.rule === 'all' || k === 'gap' || s.rule === k; }
-function drawSvc() {
-  const k = dayKind(E.d, E.t), h = holiday(E.d); let moved = '';
-  if (!E.h || Object.keys(E.q).length) for (const s of services()) if (E.q[s.id] && !allowed(s)) {           // keep the sessions, move them to the rate that applies
-    const to = services().find(x => x.rule === k && (x.rule === 'after' || !E.rt || x.cat === E.rt)); if (to) { E.q[to.id] = E.q[s.id]; moved = `Moved to ${svcName(to).toLowerCase()} at ${money(to.r)}.`; } delete E.q[s.id]; delete E.r[s.id];
+function drawSvc(changed) {
+  const k = dayKind(E.d, E.t), h = holiday(E.d), fits = s => !s.cat || !E.rt || s.cat === E.rt; let moved = '';
+  if (changed) for (const s of services()) if (E.q[s.id] && !(allowed(s) && fits(s))) {                    // keep the sessions, move them to the rate that applies
+    const c = services().filter(x => x.cat && x.cat === (E.rt || s.cat) && allowed(x)), to = c.find(x => x.f === s.f) || c[0], q = E.q[s.id]; delete E.q[s.id]; delete E.r[s.id];
+    if (to) { E.q[to.id] = q; moved = `Moved to ${svcName(to).toLowerCase()} at ${money(to.r)}.`; }
   }
-  const vis = services().filter(s => E.q[s.id] || allowed(s) && (s.rule !== 'normal' || !E.rt || !s.cat || s.cat === E.rt));
-  const why = k === 'after' ? `${h ? esc(h) : 'Weekend'}: only the after-hours physio rate applies. ${moved}` : k === 'gap' ? 'Weekday outside 8:00–17:00. The services list sets no physio rate for this time, so choose which one to charge.' : moved;
+  const vis = services().filter(s => E.q[s.id] || allowed(s) && fits(s));
+  const why = E.rt && !foreign(E.rt) ? moved : k === 'after' ? `${h ? esc(h) : 'Weekend'}: foreign athletes pay the after-hours physio rate, all other clients the normal rate. ${moved}` : k === 'gap' && foreign(E.rt) ? 'Weekday outside 8:00–17:00. The services list gives foreign athletes no physio rate for this time, so choose which one to charge.' : moved;
   $('#bsv').innerHTML = `<legend>Services</legend>${why ? `<p class="note">${why}</p>` : ''}${vis.map(s => `<div class="sv ${E.q[s.id] ? 'on' : ''}"><div><b>${esc(svcName(s))}</b><small>${esc(svcSub(s))}</small></div><div class="seg">${[['', 'None'], [1, 'Single'], [2, 'Double'], [3, 'Triple']].map(([q, n]) => `<button type="button" data-a="qty" data-v="${s.id}" data-q="${q}" aria-pressed="${(E.q[s.id] || '') === q}">${n}</button>`).join('')}</div><label class="rt">R <input data-rate="${s.id}" inputmode="decimal" value="${E.r[s.id] ?? s.r}" aria-label="Rate for ${esc(svcName(s))}"></label></div>`).join('')}
   ${E.rest.map((l, i) => `<div class="sv on"><div><select data-rc="${i}" aria-label="Column">${COLS.map(c => opt(c[0], c[2], l.c)).join('')}</select><input data-rn="${i}" value="${esc(l.n || '')}" placeholder="Description (optional)" aria-label="Description"></div><button type="button" class="quiet" data-a="rdel" data-v="${i}">Remove</button><label class="rt">R <input data-rr="${i}" inputmode="decimal" value="${r2(l.q * l.r) || ''}" aria-label="Amount"></label></div>`).join('')}<button type="button" data-a="radd">Add another service or amount</button>`;
   calc();
@@ -231,7 +232,7 @@ function saveBooking(extra = {}) {
   const b = { id: E.id, d: E.d, t: E.t, e: E.t ? E.e : '', py: $('#bpy').value, cl: c.n, ct, rt, l: E.nl, co: E.nco, cc: norm($('#bcc').value), pay: E.np, pd: P($('#bpd').value), m: $('#bm').value, rd: $('#brd').value, rn: norm($('#brn').value), inv: E.inv, st: E.st, h: E.h || 0, xo: 0, row: E.row || 0, ...(E.f ? { f: 1 } : {}), ...(E.h && !E.chg && E.tv != null ? { tv: E.tv } : {}), ...extra };
   if (b.pd && !b.rd) b.rd = E.h && b.pd === num(E.pd) ? '' : today();
   const list = [b], n = E.isNew ? +$('#brep').value : 1; let note = '';
-  for (let i = 1; i < n; i++) { const d = addD(b.d, i * 7); if (dayKind(d) !== dayKind(b.d)) { note = ' Weeks on a public holiday were left out, because another rate applies.'; continue; } list.push({ ...b, id: newId(d), d, pd: 0, m: '', rd: '', rn: '' }); }
+  for (let i = 1; i < n; i++) { const d = addD(b.d, i * 7); if (dayKind(d) !== dayKind(b.d) && services().some(s => E.q[s.id] && s.rule !== 'all')) { note = ' Weeks on a public holiday were left out, because another rate applies.'; continue; } list.push({ ...b, id: newId(d), d, pd: 0, m: '', rd: '', rn: '' }); }
   put('b', list); if (E.isNew) { V.d = b.d; V.tab = 'cal'; } closeD(); render(); toast((E.isNew ? (list.length > 1 ? list.length + ' sessions booked for ' : 'Booked ') : 'Saved ') + c.n + '.' + note);
 }
 const newId = d => d.slice(0, 7).replace('-', '') + '-' + uid();
@@ -307,7 +308,7 @@ function takeAll(o) {
 document.addEventListener('click', e => { const el = e.target.closest('[data-a]'); if (!el || el.disabled) return; const f = A[el.dataset.a]; if (f) f(el.dataset.v, el, e); });
 document.addEventListener('pick', e => {
   const i = e.target.id, n = e.detail;
-  if (i === 'bcl') { const c = clientBy(n); if (c) { if (c.ct) $('#bct').value = c.ct; if (c.rt) { $('#brt').value = c.rt; E.rt = c.rt; } else if (E.isNew) { const p = bookings().filter(b => b.cl === c.n && b.ct).pop(); if (p && !$('#bct').value) $('#bct').value = p.ct; } drawSvc(); } }
+  if (i === 'bcl') { const c = clientBy(n); if (c) { if (c.ct) $('#bct').value = c.ct; if (c.rt) { $('#brt').value = c.rt; E.rt = c.rt; } else if (E.isNew) { const p = bookings().filter(b => b.cl === c.n && b.ct).pop(); if (p && !$('#bct').value) $('#bct').value = p.ct; } drawSvc(1); } }
   if (i === 'dbt') { billTo(n); render(); } if (i === 'sn') { V.sn = (clientBy(n) || {}).n || n; render(); }
 });
 document.addEventListener('input', e => {
@@ -321,7 +322,7 @@ document.addEventListener('change', async e => {
   else if (i === 'txf') { V.from = v; V.pg = 0; render(); } else if (i === 'txt') { V.to = v; V.pg = 0; render(); } else if (i === 'txs') { V.st = v; V.pg = 0; render(); }
   else if (i === 'cald' && v) { V.d = v; render(); } else if (i === 'calph') { V.ph = v; render(); }
   else if (i === 'sf') { V.sf = v; render(); } else if (i === 'sto') { V.sto = v || today(); render(); } else if (i === 'so') { V.so = t.checked; render(); }
-  else if (i === 'bd' && v) { E.d = v; if (E.isNew) E.id = newId(v); drawSvc(); } else if (i === 'bt') { E.t = v; drawSvc(); } else if (i === 'be') { E.e = v; E.manE = !!v; calc(); } else if (i === 'brt') { E.rt = v; drawSvc(); } else if (i === 'bpy') { E.py = v; calc(); } else if (d.rc) { E.rest[d.rc].c = v; calc(); }
+  else if (i === 'bd' && v) { E.d = v; if (E.isNew) E.id = newId(v); drawSvc(1); } else if (i === 'bt') { E.t = v; drawSvc(1); } else if (i === 'be') { E.e = v; E.manE = !!v; calc(); } else if (i === 'brt') { E.rt = v; drawSvc(1); } else if (i === 'bpy') { E.py = v; calc(); } else if (d.rc) { E.rest[d.rc].c = v; calc(); }
   else if (d.dsel) { t.checked ? D.ids.add(d.dsel) : D.ids.delete(d.dsel); render(); } else if (t.name === 'dvt') { D.vt = v; render(); } else if (i === 'dfrom' || i === 'dto') { D[i.slice(1)] = v; D.ids = new Set(pool().map(b => b.id)); render(); } else if (i === 'dd' && v) { D.d = v; render(); } else if (/^d[di]l\d$/.test(i)) { D[i.slice(1, 3)][+i[3]] = v; render(); } else if (i === 'dvn') { D.vn = norm(v); render(); } else if (i === 'dfee') { D.fee = v; render(); }
   else if (i === 'fxl' && t.files[0]) run(async () => { toast('Reading workbook…'); V.imp = await readWorkbook(await t.files[0].arrayBuffer()); render(); toast('Workbook read.'); }); else if (i === 'fbk' && t.files[0]) run(async () => { const n = takeAll(JSON.parse(await t.files[0].text())); render(); toast(n + ' records added or updated.'); });
 });

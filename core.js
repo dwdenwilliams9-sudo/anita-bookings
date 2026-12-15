@@ -44,7 +44,7 @@ const SERVICES = [
   { id: 's9', n: 'ICE BATH', f: 'PER SESSION', cat: '', r: 110, d: 45, q: Q3, ap: 'All Hours', c: 'IC', rule: 'all' },
   { id: 's10', n: 'TOWEL', f: 'PER SESSION', cat: '', r: 40, d: 45, q: Q3, ap: 'All Hours', c: 'TO', rule: 'all' }];
 const colFor = n => { n = n.toUpperCase(); return /AFTER/.test(n) ? 'FA' : /PHYSIO|FISIO/.test(n) ? 'FN' : /HBOT|OXY/.test(n) ? 'OX' : /SAUNA/.test(n) ? 'SA' : /BOOT/.test(n) ? 'BO' : /ICE/.test(n) ? 'IC' : /TOWEL/.test(n) ? 'TO' : /TRACK/.test(n) ? 'TC' : /EXTERNAL/.test(n) ? 'EC' : /TECAR|SHOCK/.test(n) ? 'TS' : 'OT'; };
-const svcName = s => /NORMAL HOURS/i.test(s.n) ? 'Physio normal hours' : /AFTER HOURS/i.test(s.n) ? 'Physio after hours' : s.n === 'HBOT' ? 'HBOT' : s.n[0] + s.n.slice(1).toLowerCase();
+const svcName = s => /NORMAL HOURS/i.test(s.n) ? (s.rule === 'all' ? 'Physio' : 'Physio normal hours') : /AFTER HOURS/i.test(s.n) ? 'Physio after hours' : s.n === 'HBOT' ? 'HBOT' : s.n[0] + s.n.slice(1).toLowerCase();
 const svcSub = s => [s.f === 'PER SESSION' ? '' : s.f[0] + s.f.slice(1).toLowerCase(), s.cat].filter(Boolean).join(' · ');
 
 /* South African public holidays (Public Holidays Act: a holiday on a Sunday moves to the Monday). */
@@ -71,7 +71,9 @@ function dayKind(d, t) {
 /* ---------- state: three collections of records, each {…, u: time changed, x: 1 if deleted} ---------- */
 const S = { b: {}, c: {}, i: {}, g: {} };
 const cfg = (k, d) => S.g[k] && !S.g[k].x ? S.g[k].v : d;
-const services = () => cfg('services', SERVICES), physios = () => cfg('physios', []), vatRate = () => cfg('vat', 15);
+/* Practice rule: only foreign athletes have an after-hours rate. Every other client pays the normal rate at all hours. */
+const foreign = c => /foreign/i.test(c || '');
+const services = () => cfg('services', SERVICES).map(s => s.rule === 'normal' && !foreign(s.cat) ? { ...s, rule: 'all', ap: 'All Hours' } : s), physios = () => cfg('physios', []), vatRate = () => cfg('vat', 15);
 const live = k => Object.values(S[k]).filter(r => !r.x);
 const bookings = () => live('b');
 const clients = () => live('c').sort((a, b) => a.n.localeCompare(b.n, undefined, { sensitivity: 'base' }));
