@@ -30,7 +30,7 @@ const COLS = [
   ['IC', 'ICE', 'Ice bath'], ['TO', 'Towel ', 'Towel'], ['OT', 'Other', 'Other']];
 const COL = Object.fromEntries(COLS.map(c => [c[0], c]));
 
-/* List of Services sheet. rule: normal = Mon-Fri 8:00-17:00, after = weekends and public holidays, all = any time. */
+/* List of Services sheet. rule: normal = Mon-Fri, after = weekends and public holidays, all = any time. */
 const NH = 'PHYSIO NORMAL HOURS (8:00-17:00 MON-FRI)', Q3 = 'Single, Double, Triple', MF = '8:00-17:00 MON-FRI';
 const SERVICES = [
   { id: 's1', n: NH, f: 'INITIAL SESSION', cat: 'Medical Aid', r: 750, d: 45, q: Q3, ap: MF, c: 'FN', rule: 'normal' },
@@ -61,12 +61,8 @@ function holidays(y) {
   return hc[y] = o;
 }
 const holiday = d => holidays(+d.slice(0, 4))[d] || (cfg('hols', []).find(h => h.d === d) || {}).n || '';
-function dayKind(d, t) {
-  const w = toD(d).getDay();
-  if (w === 0 || w === 6 || holiday(d)) return 'after';
-  if (!t) return 'normal';
-  const m = t2m(t); return m >= 480 && m < 1020 ? 'normal' : 'gap';
-}
+/* After-hours rates are only for weekends and public holidays, so a weekday is normal at any time of day. */
+function dayKind(d) { const w = toD(d).getDay(); return w === 0 || w === 6 || holiday(d) ? 'after' : 'normal'; }
 
 /* ---------- state: three collections of records, each {…, u: time changed, x: 1 if deleted} ---------- */
 const S = { b: {}, c: {}, i: {}, g: {} };
