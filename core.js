@@ -93,7 +93,7 @@ const docOf = (k, r) => k === 'b' ? 'b-' + r.id.slice(0, 6) : k === 'i' ? 'i-' +
 
 let store, onChange = () => { };
 /* ---------- how a session was paid ---------- */
-const METHODS = ['Cash', 'Card', 'EFT', 'On Account', 'Medical Aid', 'Vital'];      // Vital stays for the sessions of the original workbook
+const METHODS = ['Cash', 'Card', 'EFT', 'Medical Aid', 'Vital'];      // Vital stays for the sessions of the original workbook
 
 /* ---------- people ---------- */
 /* full = everything, including other administrators; admin = runs the practice and the physios' profiles; user = bookings and payments */
@@ -164,6 +164,7 @@ function merge(from) {                                   // newest change of eac
   let n = 0; IX = null;
   for (const k of KINDS) for (const [id, r] of Object.entries(from[k] || {})) {
     if (!r || typeof r !== 'object' || !/^[\w-]+$/.test(id) || r.id !== id) continue;
+    if (k === 'b' && r.m === 'On Account') Object.assign(r, { m: '', pd: 0, rd: '', rn: '' });      // on account is not a payment: the amount is still owed
     if (!S[k][id] || (r.u || 0) > (S[k][id].u || 0)) { S[k][id] = r; n++; }
   }
   return n;
