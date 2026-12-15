@@ -92,6 +92,9 @@ const STN = { cancelled: 'Cancelled', over: 'Overpaid', paid: 'Paid', nil: 'No c
 const docOf = (k, r) => k === 'b' ? 'b-' + r.id.slice(0, 6) : k === 'i' ? 'i-' + r.id.slice(0, 6) : k === 'c' ? 'c-' + (parseInt(r.id.slice(-2), 36) % 8) : k === 'a' ? 'a-' + r.id.slice(0, 7) : 'g';
 
 let store, onChange = () => { };
+/* ---------- how a session was paid ---------- */
+const METHODS = ['Cash', 'Card', 'EFT', 'On Account', 'Medical Aid', 'Vital'];      // Vital stays for the sessions of the original workbook
+
 /* ---------- people ---------- */
 /* full = everything, including other administrators; admin = runs the practice and the physios' profiles; user = bookings and payments */
 const USERS0 = [['den', 'Den', 'full'], ['beunda', 'Beunda', 'full'], ['celine', 'Celine', 'admin'], ['anita', 'Anita', 'admin'], ['karien', 'Karien', 'user'], ['samantha', 'Samantha', 'user'], ['anje', 'Anje', 'user'], ['lizhan', 'Lizhan', 'user']];
@@ -119,7 +122,7 @@ function auditOf(k, o, r, act) {
     if (!ch.length) return [];
     return A(num(o.pd) !== num(r.pd) ? (num(r.pd) > num(o.pd) ? 'Marked as paid' : 'Marked as not paid') : (o.inv || '') !== (r.inv || '') ? (r.inv ? 'Invoiced' : 'Removed from invoice') : 'Booking changed', ch.join('; '), at);
   }
-  if (k === 'c') return A(r.x ? 'Client deleted' : o ? 'Client changed' : 'Client added', o && !r.x && o.n !== r.n ? `Name: ${o.n} to ${r.n}` : '', { cl: r.n });
+  if (k === 'c') return A(r.x ? 'Client deleted' : o ? 'Client changed' : 'Client added', o && !r.x ? Object.entries({ n: 'name', no: 'client number', ph: 'phone', em: 'email', vn: 'VAT number', ct: 'client type', rt: 'rate type', g: 'group', gn: 'group number', vt: 'VAT treatment', ma: 'medical aid', mp: 'medical aid plan', mn: 'medical aid number', a: 'address' }).filter(([f]) => String(o[f] || '').replace(/,/g, '') !== String(r[f] || '').replace(/,/g, '')).map(([f, n]) => f === 'n' ? `name ${o.n} to ${r.n}` : n).join(', ') : '', { cl: r.n });
   if (k === 'i') return A(r.st === 'x' ? 'Invoice cancelled' : 'Invoice issued', `${r.no}, ${money(invTotals(r).inc)} incl. VAT, ${vatLabel(r)}`, { cl: r.bt, d: r.d });
   return A(act || { services: 'Rates changed', physios: 'Physio list changed', vat: 'VAT rate changed', hols: 'Extra holidays changed', invFrom: 'Invoice numbering changed', letter: 'Letterhead changed' }[r.id] || 'Setup changed', act && r.v ? r.v.n || '' : '');
 }
