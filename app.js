@@ -1,0 +1,340 @@
+/* Screens */
+'use strict';
+const V = { tab: 'cal', cal: innerWidth < 700 ? 'day' : 'week', d: today(), q: '', from: '', to: '', st: 'all', sel: new Set(), pg: 0, cq: '', cpg: 0, iv: null, draft: null, sn: '', sf: '', sto: today(), so: false, imp: null, ph: '' };
+try { Object.assign(V, JSON.parse(localStorage.getItem('ab-view') || '{}')); } catch { }
+const remember = () => { try { localStorage.setItem('ab-view', JSON.stringify({ cal: V.cal })); } catch { } };
+const TABS = [['cal', 'Calendar'], ['tx', 'Transactions'], ['inv', 'Invoices'], ['stm', 'Statements'], ['cli', 'Clients'], ['rate', 'Rates & setup'], ['data', 'Data Input']];
+const H0 = 6, H1 = 21, PX = 52, HUE = ['#2f55d4', '#b3261e', '#0f766e', '#8a4b08', '#7a2e8e', '#3f6212', '#9d174d', '#155e75'];
+const hue = p => { const i = physios().indexOf(p); return i < 0 ? '#4b5563' : HUE[i % HUE.length]; };
+let tT; function toast(t, bad) { const e = $('#toast'); e.textContent = t; e.className = 'on' + (bad ? ' bad' : ''); clearTimeout(tT); tT = setTimeout(() => e.className = '', bad ? 7000 : 3500); }
+function syncLabel() { const e = $('#sync'); if (e) { e.textContent = store.msg; e.className = store.bad ? 'bad' : ''; } }
+const opt = (v, l, s) => `<option value="${esc(v)}"${v === s ? ' selected' : ''}>${esc(l)}</option>`;
+const pill = b => `<span class="pill ${status(b)}">${STN[status(b)]}</span>`;
+
+function render() {
+  const a = document.activeElement, f = a && a.id && $('#main').contains(a) ? [a.id, a.selectionStart] : null, sy = $('.grid') ? $('.grid').scrollTop : null;
+  $('#tabs').innerHTML = TABS.map(([k, n]) => `<button data-a="tab" data-v="${k}"${V.tab === k ? ' aria-current="page"' : ''}>${n}</button>`).join('');
+  $('#main').innerHTML = { cal, tx, inv, stm, cli, rate, data }[V.tab]();
+  const g = $('.grid'); if (g) g.scrollTop = sy ?? ($('.nt .ev') ? 0 : (8 - H0) * PX - 14);
+  if (f) { const e = document.getElementById(f[0]); if (e) { e.focus({ preventScroll: true }); try { e.setSelectionRange(f[1], f[1]); } catch { } } }
+  $$('[data-combo]', $('#main')).forEach(combo);
+}
+
+/* ---------- calendar ---------- */
+const bar = b => `<button class="ev ${b.st === 'x' ? 'off' : ''}" data-a="edit" data-v="${b.id}" style="--h:${hue(b.py)}`;
+function dayCol(d, list, col) {
+  const ts = list.filter(b => b.t).map(b => { const s = t2m(b.t); return { b, s, e: Math.max(s + 20, b.e ? t2m(b.e) : s + 45) }; }).sort((a, b) => a.s - b.s);
+  let grp = [], end = 0; const close = () => { const n = Math.max(0, ...grp.map(x => x.c)) + 1; grp.forEach(x => x.n = n); grp = []; };
+  ts.forEach(x => { if (x.s >= end) close(); const used = grp.filter(y => y.e > x.s).map(y => y.c); x.c = 0; while (used.includes(x.c)) x.c++; grp.push(x); end = Math.max(end, x.e); }); close();
+  const kind = dayKind(d), now = new Date(), nm = now.getHours() * 60 + now.getMinutes();
+  return `<div class="col ${kind}" data-a="slot" data-v="${d}" data-p="${esc(col || '')}" style="height:${(H1 - H0) * PX}px">${kind === 'normal' ? `<i class="wk" style="top:${(8 - H0) * PX}px;height:${9 * PX}px"></i>` : ''}${d === today() && nm > H0 * 60 && nm < H1 * 60 ? `<i class="now" style="top:${(nm / 60 - H0) * PX}px"></i>` : ''}${ts.map(x => {
+    const top = Math.max(0, (x.s / 60 - H0) * PX), h = Math.max(22, (Math.min(x.e, H1 * 60) - x.s) / 60 * PX - 2);
+    return bar(x.b) + `;top:${top}px;height:${h}px;left:${x.c / x.n * 100}%;width:calc(${100 / x.n}% - 3px)"><b>${esc(x.b.cl)}</b><span>${x.b.t} ${esc(desc(x.b))}</span><em>${x.b.st === 'x' ? 'Cancelled' : money(due(x.b)) + ' · ' + STN[status(x.b)]}</em></button>`;
+  }).join('')}</div>`;
+}
+function cal() {
+  const all = bookings().filter(b => !b.f && (!V.ph || b.py === V.ph)), by = {}; all.forEach(b => (by[b.d] = by[b.d] || []).push(b));
+  const mon = addD(V.d, -((toD(V.d).getDay() + 6) % 7)), days = V.cal === 'day' ? [V.d] : Array.from({ length: 7 }, (_, i) => addD(mon, i));
+  const title = V.cal === 'day' ? DN[toD(V.d).getDay()] + ' ' + fd(V.d) : V.cal === 'week' ? +days[0].slice(8) + ' ' + MN[+days[0].slice(5, 7) - 1] + ' – ' + fd(days[6]) : toD(V.d).toLocaleString('en-ZA', { month: 'long', year: 'numeric' });
+  const dh = d => `<div class="dh ${d === today() ? 'td' : ''}"><button data-a="day" data-v="${d}">${DN[toD(d).getDay()]} <b>${+d.slice(8)}</b></button>${holiday(d) ? `<small>${esc(holiday(d))}</small>` : ''}</div>`;
+  const nt = (d, p) => { const l = (by[d] || []).filter(b => !b.t && (p == null || (b.py || '') === p)); return `<div class="nt">${l.slice(0, V.cal === 'day' ? 60 : 3).map(b => bar(b) + `"><b>${esc(b.cl)}</b></button>`).join('')}${V.cal !== 'day' && l.length > 3 ? `<button class="more" data-a="day" data-v="${d}">${l.length - 3} more</button>` : ''}</div>`; };
+  const hrs = `<div class="hrs">${Array.from({ length: H1 - H0 }, (_, i) => `<span style="height:${PX}px">${pad(H0 + i)}:00</span>`).join('')}</div>`;
+  let body;
+  if (V.cal === 'month') {
+    const s = V.d.slice(0, 8) + '01', st = addD(s, -((toD(s).getDay() + 6) % 7)), n = Math.ceil(((toD(s).getDay() + 6) % 7 + new Date(+s.slice(0, 4), +s.slice(5, 7), 0).getDate()) / 7) * 7;
+    body = `<div class="month">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(x => `<div class="mh">${x}</div>`).join('')}${Array.from({ length: n }, (_, i) => addD(st, i)).map(d => { const l = (by[d] || []).sort((a, b) => (a.t || '').localeCompare(b.t || '')); return `<button class="md ${d.slice(0, 7) !== V.d.slice(0, 7) ? 'dim' : ''} ${d === today() ? 'td' : ''} ${dayKind(d)}" data-a="day" data-v="${d}"><b>${+d.slice(8)}</b>${holiday(d) ? `<small>${esc(holiday(d))}</small>` : ''}${l.length ? `<strong>${l.length} ${l.length === 1 ? 'session' : 'sessions'}</strong>` : ''}${l.slice(0, 3).map(b => `<span style="--h:${hue(b.py)}">${b.t ? b.t + ' ' : ''}${esc(b.cl)}</span>`).join('')}</button>`; }).join('')}</div>`;
+  } else {
+    const cols = V.cal === 'day' && innerWidth > 700 && !V.ph ? [...physios(), ''] : null, n = cols ? cols.length : days.length;
+    body = `<div class="grid" style="--n:${n}"><div class="gh"><div></div>${cols ? cols.map(p => `<div class="dh"><b style="color:${hue(p)}">${esc(p || 'No physio / recovery')}</b></div>`).join('') : days.map(dh).join('')}</div>
+    <div class="gh ntr"><div>No time</div>${cols ? cols.map(p => nt(V.d, p)).join('') : days.map(d => nt(d)).join('')}</div>
+    <div class="gb">${hrs}${cols ? cols.map(p => dayCol(V.d, (by[V.d] || []).filter(b => (physios().includes(b.py) ? b.py : '') === p), p)).join('') : days.map(d => dayCol(d, by[d] || [])).join('')}</div></div>`;
+  }
+  const t = days.flatMap(d => by[d] || []).filter(b => b.st !== 'x');
+  return `<div class="bar"><h1>${title}</h1><div class="seg">${['day', 'week', 'month'].map(k => `<button data-a="view" data-v="${k}" aria-pressed="${V.cal === k}">${k[0].toUpperCase() + k.slice(1)}</button>`).join('')}</div>
+  <div class="row"><button data-a="nav" data-v="-1" aria-label="Previous">‹</button><button data-a="nav" data-v="0">Today</button><button data-a="nav" data-v="1" aria-label="Next">›</button><input type="date" id="cald" value="${V.d}" aria-label="Go to date"><select id="calph" aria-label="Physio">${opt('', 'All physios', V.ph)}${physios().map(p => opt(p, p, V.ph)).join('')}</select></div></div>
+  ${V.cal === 'day' && holiday(V.d) ? `<p class="note">${esc(holiday(V.d))}: after-hours rates apply.</p>` : ''}${body}
+  ${V.cal !== 'month' ? `<p class="sum">${t.length} ${t.length === 1 ? 'session' : 'sessions'} · to pay ${money(t.reduce((a, b) => a + due(b), 0))} · outstanding ${money(t.reduce((a, b) => a + out(b), 0))}. Tap an open slot to book.</p>` : ''}`;
+}
+
+/* ---------- transactions ---------- */
+function txList() {
+  const q = key(V.q), f = V.st;
+  return bookings().filter(b => (!q || key([b.cl, b.inv, b.rn, b.py, b.cc, (clientBy2[key(b.cl)] || {}).g].join(' ')).includes(q)) && (!V.from || b.d >= V.from) && (!V.to || b.d <= V.to) &&
+    (f === 'all' || (f === 'owing' ? out(b) > .005 : f === 'uninv' ? !b.inv && due(b) > 0 : CHECKS[f] ? CHECKS[f][1](b) : status(b) === f))).sort((a, b) => b.d < a.d ? -1 : b.d > a.d ? 1 : (b.t || '').localeCompare(a.t || ''));
+}
+let clientBy2 = {}; const indexC = () => { clientBy2 = {}; live('c').forEach(c => clientBy2[key(c.n)] = c); };
+function tx() {
+  indexC(); const l = txList(), T = l.reduce((t, b) => [t[0] + due(b), t[1] + (b.st === 'x' ? 0 : num(b.pd)), t[2] + out(b)], [0, 0, 0]), n = 60, pages = Math.max(1, Math.ceil(l.length / n)); V.pg = Math.min(V.pg, pages - 1);
+  const sel = l.filter(b => V.sel.has(b.id));
+  return `<div class="bar"><h1>Transactions</h1><dl class="fig"><div><dt>To pay</dt><dd>${money(T[0])}</dd></div><div><dt>Paid</dt><dd>${money(T[1])}</dd></div><div><dt>Outstanding</dt><dd class="hot">${money(T[2])}</dd></div></dl></div>
+  <div class="row filt"><input type="search" id="txq" placeholder="Search client, invoice or receipt" value="${esc(V.q)}" aria-label="Search"><label>From <input type="date" id="txf" value="${V.from}"></label><label>To <input type="date" id="txt" value="${V.to}"></label>
+  <select id="txs" aria-label="Status">${[['all', 'All statuses'], ['owing', 'Any amount owing'], ['unpaid', 'Not paid'], ['part', 'Part paid'], ['paid', 'Paid'], ['uninv', 'Not invoiced yet'], ['cancelled', 'Cancelled'], ...Object.entries(CHECKS).map(([k, c]) => [k, 'Check: ' + c[0]])].map(([k, t]) => opt(k, t, V.st)).join('')}</select>
+  <button data-a="xl" data-v="filtered">Download these to Excel</button></div>
+  <div class="row act ${sel.length ? 'on' : ''}"><label class="ck"><input type="checkbox" id="txall" ${l.length && sel.length === l.length ? 'checked' : ''}> Select all ${l.length}</label>${sel.length ? `<b>${sel.length} selected, ${money(sel.reduce((t, b) => t + out(b), 0))} outstanding</b><button class="pri" data-a="paysel">Mark as paid</button><button data-a="unpaysel">Mark as not paid</button><button data-a="invsel">Create invoice</button>` : '<span>Select transactions to mark them paid or invoice them together.</span>'}</div>
+  ${l.length ? `<div class="scroll"><table class="tbl stack"><thead><tr><th><th>Date<th>Client<th>Services<th>Invoice<th>Receipt<th class="n">To pay<th class="n">Paid<th class="n">Outstanding<th>Status<th></tr></thead><tbody>${l.slice(V.pg * n, V.pg * n + n).map(b => `<tr class="${V.sel.has(b.id) ? 'sel' : ''}"><td><input type="checkbox" data-sel="${b.id}" ${V.sel.has(b.id) ? 'checked' : ''} aria-label="Select ${esc(b.cl)}"><td>${fd(b.d)}${b.t ? ' ' + b.t : ''}<td><button class="lnk" data-a="edit" data-v="${b.id}">${esc(b.cl)}</button><td>${esc(desc(b))}${V.st === 'xo' ? `<br><small>Workbook row ${b.row} shows ${money(out(b) + b.xo)} outstanding</small>` : ''}<td>${esc(b.inv)}<td>${esc([b.m, b.rn, b.rd && fd(b.rd)].filter(Boolean).join(' · '))}<td class="n">${b.pay == null ? '–' : money(due(b))}<td class="n">${money(num(b.pd))}<td class="n">${money(out(b))}<td>${pill(b)}<td>${b.st === 'x' ? '' : out(b) > .005 ? `<button data-a="pay" data-v="${b.id}">Mark paid</button>` : num(b.pd) ? `<button class="quiet" data-a="unpay" data-v="${b.id}">Not paid</button>` : ''}</tr>`).join('')}</tbody></table></div>
+  <div class="row pg"><button data-a="pg" data-v="-1" ${V.pg ? '' : 'disabled'}>Newer</button><span>Page ${V.pg + 1} of ${pages}</span><button data-a="pg" data-v="1" ${V.pg < pages - 1 ? '' : 'disabled'}>Older</button></div>` : '<p class="empty">No transactions match. Clear a filter, or book a session on the calendar.</p>'}`;
+}
+
+/* ---------- invoices ---------- */
+function inv() {
+  if (V.draft) return draftView();
+  if (V.iv && S.i[V.iv] && !S.i[V.iv].x) {
+    const v = S.i[V.iv], o = invOut(v);
+    return `<div class="row act on"><button data-a="ivback">‹ All invoices</button><button class="pri" data-a="ivpdf">Download PDF</button><button data-a="ivxl">Download Excel</button>${v.st === 'x' ? '' : o > .005 ? `<button data-a="ivpay">Mark as paid</button>` : `<button data-a="ivunpay">Mark as not paid</button>`}${v.st === 'x' ? '' : '<button class="dan" data-a="ivvoid">Cancel invoice</button>'}<b>${v.st === 'x' ? 'Cancelled' : o > .005 ? money(o) + ' outstanding' : 'Paid'}</b></div>${invoiceHTML(v)}`;
+  }
+  const l = live('i').sort((a, b) => a.d < b.d ? 1 : a.d > b.d ? -1 : a.no < b.no ? 1 : -1), un = bookings().filter(b => !b.inv && due(b) > 0);
+  return `<div class="bar"><h1>Invoices</h1><dl class="fig"><div><dt>Sessions not invoiced</dt><dd>${un.length}</dd></div><div><dt>Value</dt><dd>${money(un.reduce((t, b) => t + due(b), 0))}</dd></div></dl></div>
+  <div class="row"><button class="pri" data-a="newinv">New invoice</button></div>
+  ${l.length ? `<div class="scroll"><table class="tbl stack"><thead><tr><th>Invoice<th>Date<th>Invoiced to<th>VAT<th class="n">Excl VAT<th class="n">VAT<th class="n">Incl VAT<th>Status</tr></thead><tbody>${l.map(v => { const t = invTotals(v), o = invOut(v); return `<tr><td><button class="lnk" data-a="iv" data-v="${v.id}">${esc(v.no)}</button><td>${fd(v.d)}<td>${esc(v.bt)}<td>${v.vt === 'S' ? 'Standard ' + v.vr + '%' : 'Zero rated'}<td class="n">${money(t.ex)}<td class="n">${money(t.vat)}<td class="n">${money(t.inc)}<td><span class="pill ${v.st === 'x' ? 'cancelled' : o > .005 ? 'unpaid' : 'paid'}">${v.st === 'x' ? 'Cancelled' : o > .005 ? money(o) + ' due' : 'Paid'}</span></tr>`; }).join('')}</tbody></table></div>` : '<p class="empty">No invoices issued in the app yet. Start one here, or select sessions under Transactions and choose Create invoice. Invoice numbers already in the workbook stay on their transactions.</p>'}`;
+}
+function newDraft(name, ids) {
+  V.draft = { bt: '', dl: ['', '', ''], il: ['', '', ''], vn: '', vt: 'S', d: today(), cur: 'Rand', from: '', to: today(), ids: new Set(ids || []), fixed: ids ? [...ids] : null, fee: '' };
+  V.tab = 'inv'; V.iv = null; if (name) billTo(name); render(); scrollTo(0, 0);
+}
+function billTo(n) {
+  const D = V.draft, c = clientBy(n) || {}; D.bt = n; D.il = [n, ...((c.a || []).filter(Boolean).length ? [c.a.slice(0, 2).filter(Boolean).join(', '), c.a[2]] : ['', ''])]; D.dl = [n, (c.a || [])[0] || '', (c.a || [])[1] || '']; if (c.org) D.il = [n, c.a[2] || '', '']; D.vn = c.vn || '';
+  D.vt = c.vt || 'S'; if (!D.fixed) D.ids = new Set(pool().map(b => b.id));
+}
+function pool() {
+  const D = V.draft; if (D.fixed) return bookings().filter(b => D.fixed.includes(b.id) && !b.inv && due(b) > 0);
+  if (!D.bt) return []; const k = key(D.bt), m = new Set(live('c').filter(c => key(c.g) === k).map(c => key(c.n))); m.add(k);
+  return bookings().filter(b => m.has(key(b.cl)) && !b.inv && due(b) > 0 && (!D.from || b.d >= D.from) && (!D.to || b.d <= D.to)).sort((a, b) => a.d < b.d ? -1 : 1);
+}
+function draftInv() { const D = V.draft, bs = pool().filter(b => D.ids.has(b.id)), ln = linesFrom(bs), fee = r2(parseFloat(D.fee)); if (fee > 0) ln.push({ p: 'International transfer fee', ds: '', q: 1, r: fee }); return { no: nextInvNo(D.d), d: D.d, bt: D.bt, dl: D.dl, il: D.il.filter((x, i) => i < 2 || x), vn: D.vn, vt: D.vt, vr: vatRate(), cur: D.cur, ln, ids: bs.map(b => b.id), st: '' }; }
+function draftView() {
+  const D = V.draft, P = pool(), v = draftInv();
+  return `<div class="bar"><h1>New invoice</h1><div class="row"><button data-a="dcancel">Discard</button><button class="pri" data-a="issue" ${v.ids.length && D.bt ? '' : 'disabled'}>Issue ${v.no}</button></div></div>
+  <div class="two"><section class="card"><label>Invoiced to ${comboH('dbt', D.bt, 'Client or group')}</label><div class="row">${D.fixed ? `<p class="note">Sessions chosen under Transactions.</p>` : `<label>Sessions from <input type="date" id="dfrom" value="${D.from}"></label><label>to <input type="date" id="dto" value="${D.to}"></label>`}<label>Invoice date <input type="date" id="dd" value="${D.d}"></label></div>
+  <fieldset><legend>VAT</legend><label class="ck"><input type="radio" name="dvt" value="S" ${D.vt === 'S' ? 'checked' : ''}> Standard rate ${vatRate()}%, included in the price</label><label class="ck"><input type="radio" name="dvt" value="Z" ${D.vt === 'Z' ? 'checked' : ''}> Zero rated, same price with 0% VAT</label></fieldset>
+  <div class="g2"><div><b>Delivered to</b>${D.dl.map((x, i) => `<input id="ddl${i}" value="${esc(x)}" aria-label="Delivered to line ${i + 1}">`).join('')}</div><div><b>Invoiced to</b>${D.il.map((x, i) => `<input id="dil${i}" value="${esc(x)}" aria-label="Invoiced to line ${i + 1}">`).join('')}</div></div>
+  <div class="g2"><label>Customer VAT number <input id="dvn" value="${esc(D.vn)}"></label><label>International transfer fee (R) <input id="dfee" inputmode="decimal" value="${esc(D.fee)}"></label></div></section>
+  <section class="card"><h2>${v.ids.length} of ${P.length} sessions on this invoice</h2><div class="pick">${P.map(b => `<label class="ck"><input type="checkbox" data-dsel="${b.id}" ${D.ids.has(b.id) ? 'checked' : ''}><span>${fd(b.d)} <b>${esc(b.cl)}</b> ${esc(desc(b))}</span><em>${money(due(b))}</em>${pill(b)}</label>`).join('') || `<p class="empty">${D.bt ? 'No sessions left to invoice for this client in these dates.' : 'Choose who the invoice goes to and their sessions appear here.'}</p>`}</div></section></div>
+  ${v.ids.length ? `<h2>Preview</h2>${invoiceHTML(v)}` : ''}`;
+}
+
+/* ---------- statements ---------- */
+function stm() {
+  const s = V.sn ? statement(V.sn, V.sf, V.sto, V.so) : null;
+  const owe = {}; if (!s) bookings().forEach(b => { const o = out(b); if (Math.abs(o) > .005) owe[b.cl] = (owe[b.cl] || 0) + o; });
+  const top = Object.entries(owe).sort((a, b) => b[1] - a[1]);
+  return `<div class="bar"><h1>Statements</h1>${s ? `<div class="row"><button class="pri" data-a="spdf">Download PDF</button><button data-a="sxl">Download Excel</button></div>` : ''}</div>
+  <div class="row filt"><label>Client or group ${comboH('sn', V.sn, 'Search or pick a client')}</label><label>From <input type="date" id="sf" value="${V.sf}"></label><label>To <input type="date" id="sto" value="${V.sto}"></label><label class="ck"><input type="checkbox" id="so" ${V.so ? 'checked' : ''}> Open items only</label>${s ? '<button data-a="sclear">All balances</button>' : ''}</div>
+  ${s ? `<dl class="fig"><div><dt>Balance due</dt><dd class="hot">${money(s.bal)}</dd></div>${AG.map((h, i) => `<div><dt>${h}</dt><dd>${money(s.age[i])}</dd></div>`).join('')}</dl>
+  <div class="scroll"><table class="tbl stack"><thead><tr><th>Date<th>Client<th>Services<th>Invoice<th>Receipt<th class="n">To pay<th class="n">Paid<th class="n">Outstanding</tr></thead><tbody>${s.bf ? `<tr><td>${fd(s.from)}<td><td>Balance brought forward<td><td><td><td><td class="n">${money(s.bf)}</tr>` : ''}${s.rows.map(b => `<tr><td>${fd(b.d)}<td><button class="lnk" data-a="edit" data-v="${b.id}">${esc(b.cl)}</button><td>${esc(desc(b))}<td>${esc(b.inv)}<td>${esc([b.m, b.rn, b.rd && fd(b.rd)].filter(Boolean).join(' · '))}<td class="n">${money(num(b.pay))}<td class="n">${money(num(b.pd))}<td class="n">${money(out(b))}</tr>`).join('')}<tr class="tot"><td>Grand Total<td><td><td><td><td class="n">${money(s.pay)}<td class="n">${money(s.pd)}<td class="n">${money(s.bal)}</tr></tbody></table></div>`
+      : top.length ? `<h2>Client balances</h2><div class="scroll"><table class="tbl"><thead><tr><th>Client<th class="n">Outstanding</tr></thead><tbody>${top.map(([n, o]) => `<tr><td><button class="lnk" data-a="sopen" data-v="${esc(n)}">${esc(n)}</button><td class="n">${money(o)}</tr>`).join('')}<tr class="tot"><td>Total<td class="n">${money(top.reduce((t, x) => t + x[1], 0))}</tr></tbody></table></div>` : '<p class="empty">No balances yet. Statements draw on the sessions you book.</p>'}`;
+}
+
+/* ---------- clients ---------- */
+function cli() {
+  const q = key(V.cq), B = {}; bookings().forEach(b => { const o = B[key(b.cl)] = B[key(b.cl)] || { n: 0, o: 0, l: '' }; if (!b.f) o.n++; o.o += out(b); if (b.d > o.l) o.l = b.d; });
+  const l = clients().filter(c => !q || key([c.n, c.g, c.em, c.ph, c.no].join(' ')).includes(q)), n = 80, pages = Math.max(1, Math.ceil(l.length / n)); V.cpg = Math.min(V.cpg, pages - 1);
+  return `<div class="bar"><h1>Clients</h1><div class="row"><input type="search" id="cq" placeholder="Search ${clients().length} clients" value="${esc(V.cq)}" aria-label="Search clients"><button class="pri" data-a="cedit" data-v="">Add client</button></div></div>
+  ${l.length ? `<div class="scroll"><table class="tbl stack"><thead><tr><th>Name<th>Group<th>Type<th>Rate type<th>Phone<th>Email<th class="n">Sessions<th>Last session<th class="n">Outstanding</tr></thead><tbody>${l.slice(V.cpg * n, V.cpg * n + n).map(c => { const b = B[key(c.n)] || { n: 0, o: 0 }; return `<tr><td><button class="lnk" data-a="cedit" data-v="${c.id}">${esc(c.n)}</button><td>${esc(c.g)}<td>${esc(c.ct)}<td>${esc(c.rt)}<td>${esc(c.ph)}<td>${esc(c.em)}<td class="n">${b.n}<td>${fd(b.l)}<td class="n">${money(b.o)}</tr>`; }).join('')}</tbody></table></div><div class="row pg"><button data-a="cpg" data-v="-1" ${V.cpg ? '' : 'disabled'}>Back</button><span>Page ${V.cpg + 1} of ${pages}</span><button data-a="cpg" data-v="1" ${V.cpg < pages - 1 ? '' : 'disabled'}>Next</button></div>` : '<p class="empty">No clients here yet. Load the workbook under Data Input, or type a new name when you book.</p>'}`;
+}
+function clientDlg(id, name) {
+  const c = S.c[id] || { n: name || '', gn: '', g: '', no: '', ct: '', rt: '', vn: '', em: '', ph: '', a: ['', '', ''] }, f = (k, l, t = 'text') => `<label>${l} <input id="c_${k}" type="${t}" value="${esc(c[k])}"></label>`;
+  dlg(id ? 'Client' : 'New client', `${f('n', 'Name and surname')}<div class="g2">${f('no', 'Client number')}${f('ph', 'Phone', 'tel')}${f('em', 'Email', 'email')}${f('vn', 'VAT number')}<label>Client type <input id="c_ct" list="cts" value="${esc(c.ct)}"></label><label>Rate type <select id="c_rt">${opt('', 'Not set', c.rt)}${cats().map(x => opt(x, x, c.rt)).join('')}</select></label>${f('g', 'Group (team or payer)')}${f('gn', 'Group number')}</div><b>Address for invoices</b>${[0, 1, 2].map(i => `<input id="c_a${i}" value="${esc((c.a || [])[i])}" aria-label="Address line ${i + 1}">`).join('')}<label>Usual VAT treatment <select id="c_vt">${opt('', 'Standard rate', c.vt || '')}${opt('Z', 'Zero rated', c.vt || '')}</select></label>`,
+    `<button class="pri" data-a="csave" data-v="${id || ''}">Save client</button>${id ? `<button data-a="sopen" data-v="${esc(c.n)}">Statement</button><button class="dan" data-a="cdel" data-v="${id}">Delete</button>` : ''}`);
+}
+const cats = () => [...new Set(services().map(s => s.cat).filter(Boolean))];
+
+/* ---------- rates and setup ---------- */
+function rate() {
+  const L = letter(), y = +V.d.slice(0, 4);
+  return `<div class="bar"><h1>Rates &amp; setup</h1></div><h2>List of services</h2><p class="lead">Rates include VAT, per session. A change applies to new bookings only.</p>
+  <div class="scroll"><table class="tbl edit"><thead><tr><th>Type of service<th>Frequency<th>Category<th>Rate (R)<th>Minutes<th>Applies<th>DATA column<th></tr></thead><tbody>${services().map((s, i) => `<tr data-svc="${i}"><td><input data-k="n" value="${esc(s.n)}" aria-label="Service"><td><input data-k="f" value="${esc(s.f)}" aria-label="Frequency"><td><input data-k="cat" value="${esc(s.cat)}" aria-label="Category"><td><input data-k="r" inputmode="decimal" value="${s.r}" aria-label="Rate"><td><input data-k="d" inputmode="numeric" value="${s.d}" aria-label="Minutes"><td><select data-k="rule" aria-label="Applies">${opt('normal', 'Mon–Fri 8:00–17:00', s.rule)}${opt('after', 'Weekends and public holidays', s.rule)}${opt('all', 'All hours', s.rule)}</select><td><select data-k="c" aria-label="DATA column">${COLS.map(c => opt(c[0], c[1].trim(), s.c)).join('')}</select><td><button class="quiet" data-a="svcdel" data-v="${i}">Remove</button></tr>`).join('')}</tbody></table></div>
+  <div class="row"><button class="pri" data-a="svcsave">Save services</button><button data-a="svcadd">Add a service</button></div>
+  <div class="two"><section class="card"><h2>Physios</h2><label>One name per line <textarea id="phys" rows="6">${esc(physios().join('\n'))}</textarea></label><label>Standard VAT rate (%) <input id="vat" inputmode="decimal" value="${vatRate()}"></label><h2>Public holidays ${y}</h2><ul class="hol">${Object.entries(holidays(y)).sort().map(([d, n]) => `<li>${DN[toD(d).getDay()]} ${fd(d)}: ${esc(n)}</li>`).join('')}</ul><label>Extra days, such as an election day (one per line: 2027-01-31 Name) <textarea id="hols" rows="3">${esc(cfg('hols', []).map(h => h.d + ' ' + h.n).join('\n'))}</textarea></label><button class="pri" data-a="setsave">Save</button></section>
+  <section class="card"><h2>Invoice letterhead</h2>${[['left', 'Practice and address'], ['right', 'Contact and registration'], ['bank', 'Banking details'], ['foot', 'Footer']].map(([k, n]) => `<label>${n} <textarea id="l_${k}" rows="${L[k].length}">${esc(L[k].join('\n'))}</textarea></label>`).join('')}<button class="pri" data-a="letsave">Save letterhead</button></section></div>`;
+}
+
+/* ---------- data input ---------- */
+function data() {
+  const R = V.imp, B = bookings(), ck = Object.entries(CHECKS).map(([k, [n, f]]) => [k, n, B.filter(f)]), dev = store.dev;
+  return `<div class="bar"><h1>Data Input</h1></div><div class="two"><section class="card"><h2>Load from Excel</h2><p>Choose an Anita Bookings workbook. The app reads DATA (Corrected), the clients, services and physios, and the letterhead on VITAL Invoice. Sessions already in the app are left alone.</p>
+  ${HOST === 'claude' && !B.length ? `<button class="pri" data-a="seed">Load the Anita Bookings workbook you attached</button><p>or choose a file:</p>` : ''}<input type="file" id="fxl" accept=".xlsx" aria-label="Excel workbook">
+  ${R ? `<div class="res"><b>${R.b.length} new sessions and ${R.c.length} new clients found.</b> ${R.skipped ? R.skipped + ' sessions are already in the app. ' : ''}${R.b.length ? `To pay ${money(R.b.reduce((t, b) => t + num(b.pay), 0))}, paid ${money(R.b.reduce((t, b) => t + num(b.pd), 0))}, outstanding ${money(R.b.reduce((t, b) => t + out(b), 0))}.` : ''}<div class="row"><button class="pri" data-a="impok" ${R.b.length + R.c.length + R.g.length ? '' : 'disabled'}>Add to the app</button><button data-a="impno">Discard</button></div></div>` : ''}
+  <h2>Download</h2><div class="row"><button data-a="xl" data-v="all">Download Excel database</button></div></section>
+  <section class="card"><h2>Backup</h2><p>${HOST === 'claude' ? 'Use a backup file to carry records between this copy and the GitHub app. Loading one keeps the newest version of every record.' : 'Use a backup file to carry records between this app and the copy in Claude. Loading one keeps the newest version of every record.'} The file is not encrypted, so keep it private.</p><div class="row"><button data-a="bk">Download backup</button></div><label>Load backup <input type="file" id="fbk" accept=".json"></label>
+  ${HOST === 'github' ? `<h2>Share between devices</h2>${dev.repo ? `<p>Syncing with the private repository <b>${esc(dev.repo)}</b>. ${esc(store.msg)}.</p><div class="row"><button data-a="syncnow">Sync now</button><button data-a="syncoff">Stop syncing on this device</button></div>` : `<p>Records stay on this device until you connect a <b>private</b> GitHub repository. Use a fine-grained access key with Contents: read and write on that repository only. Use the same access code on every device.</p><label>Repository <input id="srepo" placeholder="owner/repository" autocomplete="off"></label><label>GitHub access key <input id="stok" type="password" autocomplete="off"></label><button class="pri" data-a="syncon">Connect</button>`}` : ''}</section></div>
+  ${B.length ? `<h2>Rows to check from the workbook</h2><p class="lead">The app works out every balance as Total to Pay less Paid. These rows do not add up as captured in the workbook; open one, correct it and save.</p><ul class="chk">${ck.map(([k, n, l]) => `<li><button class="lnk" data-a="check" data-v="${k}">${l.length} rows</button> ${n}</li>`).join('')}</ul>` : ''}`;
+}
+
+/* ---------- searchable client box: pick, search or type a new name ---------- */
+const comboH = (id, v, ph) => `<span class="combo"><input id="${id}" data-combo value="${esc(v)}" placeholder="${ph}" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="${id}_l"><button type="button" tabindex="-1" aria-label="Show list">▾</button><span class="cl" id="${id}_l" role="listbox" hidden></span></span>`;
+function combo(i) {
+  const box = i.nextElementSibling.nextElementSibling, start = i.value; let hi = -1, items = [], picked = false;
+  const show = all => {
+    const q = all ? '' : key(i.value), names = [...new Set([...clients().map(c => c.n), ...(i.id === 'bcl' ? [] : clients().map(c => c.g).filter(Boolean))])];
+    items = names.filter(n => key(n).includes(q)).sort((a, b) => q ? key(b).startsWith(q) - key(a).startsWith(q) : 0); const ex = names.some(n => key(n) === key(i.value));
+    box.innerHTML = items.slice(0, 400).map((n, k) => `<span role="option" data-k="${k}">${esc(n)}</span>`).join('') + (!ex && norm(i.value) && i.id !== 'sn' ? `<span class="new" data-new>Add “${esc(norm(i.value))}” as a new client</span>` : '') || '<span class="new">No match</span>';
+    box.hidden = false; i.setAttribute('aria-expanded', 'true'); hi = -1;
+  };
+  const hide = () => { box.hidden = true; i.setAttribute('aria-expanded', 'false'); };
+  const pick = n => { i.value = n; picked = true; hide(); i.dispatchEvent(new CustomEvent('pick', { bubbles: true, detail: n })); };
+  i.onfocus = () => i.select(); i.oninput = () => { picked = false; show(); };
+  i.onclick = () => box.hidden && show(1); i.nextElementSibling.onmousedown = e => { e.preventDefault(); if (box.hidden) { i.focus(); show(1); } else hide(); };
+  i.onkeydown = e => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (box.hidden) show(1); const o = $$('[data-k]', box); hi = Math.max(0, Math.min(o.length - 1, hi + (e.key === 'ArrowDown' ? 1 : -1))); o.forEach((x, k) => x.classList.toggle('hi', k === hi)); o[hi] && o[hi].scrollIntoView({ block: 'nearest' }); }
+    else if (e.key === 'Enter') { e.preventDefault(); if (!box.hidden && hi >= 0) pick(items[hi]); else if (norm(i.value)) pick((clientBy(i.value) || {}).n || norm(i.value)); } else if (e.key === 'Escape' && !box.hidden) { e.preventDefault(); e.stopPropagation(); hide(); }
+  };
+  box.onmousedown = e => { e.preventDefault(); const o = e.target.closest('span[data-k],span[data-new]'); if (o) pick(o.dataset.k ? items[+o.dataset.k] : norm(i.value)); };
+  i.onblur = () => { hide(); if (!picked && i.value !== start && norm(i.value)) pick((clientBy(i.value) || {}).n || norm(i.value)); };
+}
+
+/* ---------- booking dialog ---------- */
+let E;
+function dlg(title, body, foot) { const d = $('#dlg'); d.innerHTML = `<form method="dialog"><header><h2>${title}</h2><button type="button" data-a="close" aria-label="Close">×</button></header><div class="db">${body}</div><footer>${foot}</footer></form>`; $('form', d).onsubmit = e => e.preventDefault(); if (!d.open) d.showModal(); $$('[data-combo]', d).forEach(combo); }
+const closeD = () => $('#dlg').open && $('#dlg').close();
+function bookDlg(b, isNew) {
+  E = JSON.parse(JSON.stringify(b)); E.isNew = isNew; E.manE = !isNew && !!E.e; E.q = {}; E.r = {}; E.rest = [];
+  E.l.forEach(l => { if (l.s && services().some(s => s.id === l.s)) { E.q[l.s] = l.q; E.r[l.s] = l.r; } else E.rest.push(l); }); E.lock = !!(b.inv && live('i').some(v => v.ids.includes(b.id) && v.st !== 'x'));
+  const dis = E.lock ? 'disabled' : '';
+  dlg(isNew ? 'New booking' : 'Booking', `${E.lock ? `<p class="note">On invoice ${esc(b.inv)}. Cancel that invoice to change the client, services or price.</p>` : ''}${E.f ? '<p class="note">This is the transfer fee from an invoice.</p>' : ''}
+  <label>Client ${comboH('bcl', E.cl, 'Search, pick or type a new name')}</label>
+  <div class="g4"><label>Date <input type="date" id="bd" value="${E.d}" ${dis}></label><label>Start <input type="time" id="bt" step="300" value="${E.t}"></label><label>End <input type="time" id="be" step="300" value="${E.e}"></label><label>Physio <select id="bpy">${opt('', 'None', E.py)}${[...new Set([...physios(), E.py].filter(Boolean))].map(p => opt(p, p, E.py)).join('')}</select></label>
+  <label>Client type <input id="bct" list="cts" value="${esc(E.ct)}"></label><label>Rate type <select id="brt" ${dis}>${opt('', 'Choose', E.rt)}${cats().map(x => opt(x, x, E.rt)).join('')}</select></label>${isNew ? `<label>Repeat weekly <select id="brep">${[1, 2, 3, 4, 5, 6, 8, 10, 12].map(n => `<option value="${n}">${n === 1 ? 'Once only' : 'For ' + n + ' weeks'}</option>`).join('')}</select></label>` : ''}</div>
+  <fieldset id="bsv" ${dis}></fieldset>
+  <div class="g2"><label>Combo price, replaces the total (R) <input id="bco" inputmode="decimal" value="${E.co ?? ''}" ${dis}></label><label>Combo comment <input id="bcc" value="${esc(E.cc)}"></label></div><div id="btot"></div>
+  <fieldset><legend>Payment</legend><div class="g4"><label>Paid (R) <input id="bpd" inputmode="decimal" value="${E.pd || ''}"></label><label>Method <select id="bm">${['', 'Card', 'EFT', 'Cash', 'Vital'].map(m => opt(m, m || 'None', E.m)).join('')}</select></label><label>Date of receipt <input type="date" id="brd" value="${E.rd}"></label><label>Receipt number <input id="brn" value="${esc(E.rn)}"></label></div><div class="row"><button type="button" data-a="bfull">Paid in full</button><button type="button" data-a="bnone">Not paid</button></div></fieldset>`,
+    `<button class="pri" data-a="bsave">${isNew ? 'Book' : 'Save'}</button>${isNew || E.f ? '' : `${E.lock ? '' : `<button data-a="bcancel">${b.st === 'x' ? 'Restore booking' : 'Cancel booking'}</button><button class="dan" data-a="bdel">Delete</button>`}<button data-a="bcopy">Book again</button>`}`);
+  if (E.lock || E.f) { const i = $('#bcl'); i.disabled = true; i.nextElementSibling.disabled = true; }
+  drawSvc();
+}
+function allowed(s) { const k = dayKind(E.d, E.t); return s.rule === 'all' || k === 'gap' || s.rule === k; }
+function drawSvc() {
+  const k = dayKind(E.d, E.t), h = holiday(E.d); let moved = '';
+  if (!E.h || Object.keys(E.q).length) for (const s of services()) if (E.q[s.id] && !allowed(s)) {           // keep the sessions, move them to the rate that applies
+    const to = services().find(x => x.rule === k && (x.rule === 'after' || !E.rt || x.cat === E.rt)); if (to) { E.q[to.id] = E.q[s.id]; moved = `Moved to ${svcName(to).toLowerCase()} at ${money(to.r)}.`; } delete E.q[s.id]; delete E.r[s.id];
+  }
+  const vis = services().filter(s => E.q[s.id] || allowed(s) && (s.rule !== 'normal' || !E.rt || !s.cat || s.cat === E.rt));
+  const why = k === 'after' ? `${h ? esc(h) : 'Weekend'}: only the after-hours physio rate applies. ${moved}` : k === 'gap' ? 'Weekday outside 8:00–17:00. The services list sets no physio rate for this time, so choose which one to charge.' : moved;
+  $('#bsv').innerHTML = `<legend>Services</legend>${why ? `<p class="note">${why}</p>` : ''}${vis.map(s => `<div class="sv ${E.q[s.id] ? 'on' : ''}"><div><b>${esc(svcName(s))}</b><small>${esc(svcSub(s))}</small></div><div class="seg">${[['', 'None'], [1, 'Single'], [2, 'Double'], [3, 'Triple']].map(([q, n]) => `<button type="button" data-a="qty" data-v="${s.id}" data-q="${q}" aria-pressed="${(E.q[s.id] || '') === q}">${n}</button>`).join('')}</div><label class="rt">R <input data-rate="${s.id}" inputmode="decimal" value="${E.r[s.id] ?? s.r}" aria-label="Rate for ${esc(svcName(s))}"></label></div>`).join('')}
+  ${E.rest.map((l, i) => `<div class="sv on"><div><select data-rc="${i}" aria-label="Column">${COLS.map(c => opt(c[0], c[2], l.c)).join('')}</select><input data-rn="${i}" value="${esc(l.n || '')}" placeholder="Description (optional)" aria-label="Description"></div><button type="button" class="quiet" data-a="rdel" data-v="${i}">Remove</button><label class="rt">R <input data-rr="${i}" inputmode="decimal" value="${r2(l.q * l.r) || ''}" aria-label="Amount"></label></div>`).join('')}<button type="button" data-a="radd">Add another service or amount</button>`;
+  calc();
+}
+function eLines() { return [...services().filter(s => E.q[s.id]).map(s => ({ s: s.id, c: s.c, q: E.q[s.id], r: r2(E.r[s.id] ?? s.r) })), ...E.rest.filter(l => l.r)]; }
+const P = v => r2(parseFloat(String(v).replace(/[R\s,]/g, '')));
+function calc() {
+  const l = eLines(), tot = lineSum({ l }), co = P($('#bco').value) || null, chg = JSON.stringify(l) !== JSON.stringify(E.l0 ||= JSON.stringify(E.l) === '[]' ? [] : E.l) || co !== E.co;
+  E.np = E.h && !chg ? E.pay : co ?? tot; E.nl = l; E.nco = co; E.chg = chg;
+  if (!E.manE && E.t) { const m = services().reduce((t, s) => t + (E.q[s.id] && s.c !== 'TO' ? E.q[s.id] * s.d : 0), 0); E.e = m2t(t2m(E.t) + (m || 45)); $('#be').value = E.e; }
+  const clash = E.t && E.py ? bookings().filter(b => b.id !== E.id && b.st !== 'x' && b.d === E.d && b.py === E.py && b.t && t2m(b.t) < t2m(E.e) && t2m(b.e || m2t(t2m(b.t) + 45)) > t2m(E.t)) : [];
+  $('#btot').innerHTML = `<p class="total"><span>Total to pay</span><b>${money(num(E.np))}</b></p><p class="sub">Services ${money(tot)} incl. VAT${co ? ', charged as a combo at ' + money(co) : ''}</p>${clash.length ? `<p class="note warn">${esc(E.py)} already has ${clash.map(b => esc(b.cl) + ' at ' + b.t).join(', ')}. You can still save.</p>` : ''}`;
+}
+function saveBooking(extra = {}) {
+  const cn = norm($('#bcl').value); if (!cn) { $('#bcl').focus(); return toast('Choose or type the client’s name.', 1); }
+  if (!E.d) return toast('Choose a date.', 1); if (E.t && E.e && t2m(E.e) <= t2m(E.t)) return toast('The end time must be after the start time.', 1);
+  calc(); if (E.isNew && !E.nl.length && !E.nco) return toast('Choose at least one service.', 1);
+  let c = clientBy(cn); const ct = norm($('#bct').value), rt = $('#brt').value;
+  if (!c) { c = { id: 'c' + hash(key(cn) + uid()), n: cn, gn: '', g: '', no: '', ct, rt, vn: '', em: '', ph: '', a: ['', '', ''] }; put('c', c); } else if ((!c.ct && ct) || (!c.rt && rt)) put('c', { ...c, ct: c.ct || ct, rt: c.rt || rt });
+  const b = { id: E.id, d: E.d, t: E.t, e: E.t ? E.e : '', py: $('#bpy').value, cl: c.n, ct, rt, l: E.nl, co: E.nco, cc: norm($('#bcc').value), pay: E.np, pd: P($('#bpd').value), m: $('#bm').value, rd: $('#brd').value, rn: norm($('#brn').value), inv: E.inv, st: E.st, h: E.h || 0, xo: 0, row: E.row || 0, ...(E.f ? { f: 1 } : {}), ...(E.h && !E.chg && E.tv != null ? { tv: E.tv } : {}), ...extra };
+  if (b.pd && !b.rd) b.rd = E.h && b.pd === num(E.pd) ? '' : today();
+  const list = [b], n = E.isNew ? +$('#brep').value : 1; let note = '';
+  for (let i = 1; i < n; i++) { const d = addD(b.d, i * 7); if (dayKind(d) !== dayKind(b.d)) { note = ' Weeks on a public holiday were left out, because another rate applies.'; continue; } list.push({ ...b, id: newId(d), d, pd: 0, m: '', rd: '', rn: '' }); }
+  put('b', list); if (E.isNew) { V.d = b.d; V.tab = 'cal'; } closeD(); render(); toast((E.isNew ? (list.length > 1 ? list.length + ' sessions booked for ' : 'Booked ') : 'Saved ') + c.n + '.' + note);
+}
+const newId = d => d.slice(0, 7).replace('-', '') + '-' + uid();
+const blank = (o = {}) => { const d = o.d || V.d; return { id: newId(d), d, t: '', e: '', py: '', cl: '', ct: 'Vital', rt: '', l: [], co: null, cc: '', pay: 0, pd: 0, m: '', rd: '', rn: '', inv: '', st: '', xo: 0, ...o }; };
+
+/* ---------- payments ---------- */
+let PAY;
+function payDlg(ids, title) {
+  PAY = ids.map(i => S.b[i]).filter(b => b && b.st !== 'x' && out(b) > .005).sort((a, b) => a.d < b.d ? -1 : 1); if (!PAY.length) return toast('Nothing outstanding in this selection.');
+  const t = r2(PAY.reduce((s, b) => s + out(b), 0));
+  dlg('Mark as paid', `<p>${title || (PAY.length === 1 ? esc(PAY[0].cl) + ', ' + fd(PAY[0].d) : PAY.length + ' transactions')}: <b>${money(t)}</b> outstanding.</p><div class="g2"><label>Amount received (R) <input id="pa" inputmode="decimal" value="${t.toFixed(2)}"></label><label>Method <select id="pm">${['EFT', 'Card', 'Cash', 'Vital'].map(m => opt(m, m, '')).join('')}</select></label><label>Date of receipt <input type="date" id="pd" value="${today()}"></label><label>Receipt number <input id="pr"></label></div>${PAY.length > 1 ? '<p class="sub">A smaller amount settles the oldest sessions first.</p>' : ''}`, '<button class="pri" data-a="payok">Mark as paid</button><button data-a="close">Back</button>');
+}
+function payOk() {
+  let a = P($('#pa').value); const t = r2(PAY.reduce((s, b) => s + out(b), 0)); if (!(a > 0)) return toast('Enter the amount received.', 1);
+  if (a > t + .005 && PAY.length > 1) return toast('That is more than the ' + money(t) + ' outstanding on this selection.', 1);
+  const u = []; PAY.forEach(b => { if (a <= .004) return; const x = PAY.length === 1 ? a : Math.min(a, out(b)); a = r2(a - x); u.push({ ...b, pd: r2(num(b.pd) + x), m: $('#pm').value, rd: $('#pd').value, rn: norm($('#pr').value) || b.rn }); });
+  put('b', u); V.sel.clear(); closeD(); render(); toast(u.length === 1 ? 'Marked as paid.' : u.length + ' transactions marked as paid.');
+}
+function unpay(ids) {
+  const l = ids.map(i => S.b[i]).filter(b => b && num(b.pd)); if (!l.length) return toast('No payments recorded in this selection.');
+  ask('Mark as not paid', `This removes ${money(l.reduce((t, b) => t + b.pd, 0))} of recorded payments from ${l.length === 1 ? esc(l[0].cl) + ', ' + fd(l[0].d) : l.length + ' transactions'}.`, 'Mark as not paid', () => { put('b', l.map(b => ({ ...b, pd: 0, m: '', rd: '', rn: '' }))); V.sel.clear(); render(); });
+}
+let ASK; function ask(t, body, yes, f) { ASK = f; dlg(t, `<p>${body}</p>`, `<button class="dan" data-a="askok">${yes}</button><button data-a="close">Back</button>`); }
+
+/* ---------- actions ---------- */
+const run = async (f, b) => { if (b) b.disabled = true; try { await f(); } catch (e) { console.error(e); toast(e.message || 'Something went wrong', 1); } if (b && b.isConnected) b.disabled = false; };
+const cur = () => S.i[V.iv];
+const A = {
+  tab: v => { V.tab = v; V.iv = null; render(); scrollTo(0, 0); }, view: v => { V.cal = v; remember(); render(); }, day: v => { V.d = v; V.cal = 'day'; render(); },
+  nav: v => { if (v === '0') V.d = today(); else if (V.cal === 'month') { const d = toD(V.d.slice(0, 8) + '01'); d.setMonth(d.getMonth() + +v); V.d = iso(d); } else V.d = addD(V.d, v * (V.cal === 'week' ? 7 : 1)); render(); },
+  slot: (v, el, e) => { const y = e.clientY - el.getBoundingClientRect().top, m = Math.floor((H0 * 60 + y / PX * 60) / 30) * 30; bookDlg(blank({ d: v, t: m2t(m), py: el.dataset.p || V.ph }), true); },
+  book: () => bookDlg(blank({ t: '08:00', py: V.ph }), true), edit: v => S.b[v] && bookDlg(S.b[v]), close: closeD, askok: () => { closeD(); ASK(); },
+  qty: (v, el) => { el.dataset.q ? E.q[v] = +el.dataset.q : delete E.q[v]; const s = $('.db').scrollTop; drawSvc(); $('.db').scrollTop = s; }, radd: () => { E.rest.push({ c: 'OT', q: 1, r: 0 }); drawSvc(); }, rdel: v => { E.rest.splice(+v, 1); drawSvc(); },
+  bfull: () => { calc(); $('#bpd').value = num(E.np); if (!$('#brd').value) $('#brd').value = today(); if (!$('#bm').value) $('#bm').value = 'EFT'; }, bnone: () => { $('#bpd').value = ''; $('#bm').value = ''; $('#brd').value = ''; $('#brn').value = ''; },
+  bsave: () => saveBooking(), bcancel: () => saveBooking({ st: E.st === 'x' ? '' : 'x' }),
+  bdel: () => { const b = S.b[E.id]; ask('Delete booking', `Delete ${esc(b.cl)} on ${fd(b.d)} for good? Cancel the booking instead if you want to keep a record.`, 'Delete', () => { drop('b', b); render(); toast('Booking deleted.'); }); },
+  bcopy: () => { const b = S.b[E.id]; bookDlg(blank({ cl: b.cl, ct: b.ct, rt: b.rt, py: b.py, t: b.t, e: b.e, l: b.l.filter(l => l.s), d: addD(b.d, 7) }), true); },
+  pay: v => payDlg([v]), unpay: v => unpay([v]), paysel: () => payDlg([...V.sel]), unpaysel: () => unpay([...V.sel]), payok: payOk, pg: v => { V.pg += +v; render(); }, cpg: v => { V.cpg += +v; render(); },
+  invsel: () => { const l = [...V.sel].map(i => S.b[i]).filter(b => b && !b.inv && due(b) > 0); if (!l.length) return toast('The selected transactions are already invoiced or have nothing to charge.', 1); const g = [...new Set(l.map(b => b.cl))], gr = [...new Set(l.map(b => (clientBy(b.cl) || {}).g || ''))]; newDraft(g.length === 1 ? g[0] : gr.length === 1 ? gr[0] : '', l.map(b => b.id)); },
+  newinv: () => newDraft(), dcancel: () => { V.draft = null; render(); }, iv: v => { V.iv = v; render(); scrollTo(0, 0); }, ivback: () => { V.iv = null; render(); },
+  issue: () => {
+    const v = draftInv(); v.id = newId(v.d); const up = v.ids.map(i => ({ ...S.b[i], inv: v.no })), fee = v.ln.find(l => l.p === 'International transfer fee' && !l.ds);
+    if (!clientBy(v.bt)) put('c', { id: 'c' + hash(key(v.bt) + uid()), n: v.bt, gn: '', g: '', no: '', ct: '', rt: '', vn: v.vn, em: '', ph: '', a: ['', '', v.il[1] || ''], org: 1 });
+    if (fee) { const f = blank({ d: v.d, cl: clientBy(v.bt).n, l: [{ c: 'OT', q: 1, r: fee.r, n: 'International transfer fee' }], pay: fee.r, inv: v.no, f: 1 }); up.push(f); v.ids.push(f.id); }
+    put('b', up); put('i', v); V.draft = null; V.sel.clear(); V.iv = v.id; render(); scrollTo(0, 0); toast('Invoice ' + v.no + ' issued.');
+  },
+  ivpdf: (v, b) => run(() => invoicePDF(cur()), b), ivxl: (v, b) => run(() => invoiceXLSX(cur()), b), ivpay: () => payDlg(cur().ids, 'Invoice ' + esc(cur().no)), ivunpay: () => unpay(cur().ids),
+  ivvoid: () => { const v = cur(); ask('Cancel invoice', `Invoice ${esc(v.no)} keeps its number and is marked cancelled. Its sessions can be invoiced again.${invBooks(v).some(b => num(b.pd)) ? ' Payments already recorded stay on the sessions.' : ''}`, 'Cancel invoice', () => { put('b', invBooks(v).map(b => b.f ? { id: b.id, d: b.d, l: [], x: 1 } : { ...b, inv: '' })); put('i', { ...v, st: 'x' }); render(); }); },
+  spdf: (v, b) => run(() => statementPDF(statement(V.sn, V.sf, V.sto, V.so)), b), sxl: (v, b) => run(() => statementXLSX(statement(V.sn, V.sf, V.sto, V.so)), b), sclear: () => { V.sn = ''; render(); }, sopen: v => { closeD(); V.sn = v; V.tab = 'stm'; render(); scrollTo(0, 0); },
+  cedit: v => clientDlg(v), csave: v => {
+    const g = k => norm($('#c_' + k).value), n = g('n'); if (!n) return toast('Enter a name.', 1); const o = clientBy(n); if (o && o.id !== v) return toast(o.n + ' is already on the client list.', 1);
+    const old = S.c[v], c = { ...(old || { id: 'c' + hash(key(n) + uid()) }), n, no: g('no'), ph: g('ph'), em: g('em'), vn: g('vn'), ct: g('ct'), rt: $('#c_rt').value, g: g('g'), gn: g('gn'), vt: $('#c_vt').value, a: [0, 1, 2].map(i => norm($('#c_a' + i).value)) }; put('c', c);
+    if (old && old.n !== n) { const l = bookings().filter(b => key(b.cl) === key(old.n)); if (l.length) put('b', l.map(b => ({ ...b, cl: n }))); } closeD(); render(); toast('Client saved.');
+  },
+  cdel: v => { const c = S.c[v], n = bookings().filter(b => key(b.cl) === key(c.n)).length; if (n) return toast(`${c.n} has ${n} sessions and cannot be deleted.`, 1); ask('Delete client', `Remove ${esc(c.n)} from the client list?`, 'Delete', () => { drop('c', c); render(); }); },
+  svcsave: () => { const l = svcRead(); if (l.some(s => !s.n || !(s.r > 0))) return toast('Every service needs a name and a rate.', 1); setCfg('services', l); render(); toast('Services saved.'); },
+  svcadd: () => { setCfg('services', [...svcRead(), { id: 's' + uid(), n: 'NEW SERVICE', f: 'PER SESSION', cat: '', r: 1, d: 45, q: Q3, ap: 'All Hours', c: 'OT', rule: 'all' }]); render(); }, svcdel: v => ask('Remove service', 'Remove this service from new bookings? Past sessions keep their amounts.', 'Remove', () => { setCfg('services', services().filter((s, i) => i !== +v)); render(); }),
+  setsave: () => { const v = parseFloat($('#vat').value), h = $('#hols').value.split('\n').map(norm).filter(Boolean).map(x => ({ d: x.slice(0, 10), n: x.slice(11) || 'Public holiday' })); if (!(v >= 0 && v < 100) || h.some(x => !/^\d{4}-\d\d-\d\d$/.test(x.d))) return toast('Check the VAT rate and the dates (year-month-day).', 1); setCfg('physios', $('#phys').value.split('\n').map(norm).filter(Boolean)); setCfg('vat', v); setCfg('hols', h); render(); toast('Saved.'); },
+  letsave: () => { const g = k => $('#l_' + k).value.split('\n').map(norm); setCfg('letter', Object.fromEntries(['left', 'right', 'bank', 'foot'].map(k => { const a = g(k), n = letter()[k].length; while (a.length < n) a.push(''); return [k, a.slice(0, 6)]; }))); render(); toast('Letterhead saved.'); },
+  xl: (v, b) => run(() => exportWorkbook(v === 'filtered' ? txList() : bookings(), v === 'filtered' ? 'Selection' : 'Database'), b), bk: (v, b) => run(() => saveFile(`Anita Bookings backup ${today()}.json`, JSON.stringify(snapshotAll()), 'application/json'), b),
+  seed: (v, b) => run(async () => { const r = await fetch('seed.json'); if (!r.ok) throw Error('The starting data could not be read.'); const n = takeAll(await r.json()); render(); toast(n + ' records loaded.'); }, b),
+  impok: () => { applyImport(V.imp); V.imp = null; render(); toast('Workbook loaded.'); }, impno: () => { V.imp = null; render(); }, check: v => { Object.assign(V, { tab: 'tx', st: v, q: '', from: '', to: '', pg: 0 }); render(); scrollTo(0, 0); },
+  syncon: (v, b) => run(async () => { const r = norm($('#srepo').value).replace(/^https:\/\/github\.com\//, '').replace(/\.git$|\/$/g, ''), t = norm($('#stok').value); if (!/^[\w.-]+\/[\w.-]+$/.test(r) || !t) throw Error('Enter owner/repository and the access key.'); await store.connect(r, t); render(); toast('Connected and synced.'); }, b), syncnow: (v, b) => run(async () => { await store.sync(true); render(); }, b), syncoff: () => run(async () => { await store.disconnect(); render(); }),
+  retry: () => store.bad && store.retry(), lock: () => run(async () => { await store.flush(); location.reload(); })
+};
+const svcRead = () => $$('[data-svc]').map(tr => { const g = k => norm($(`[data-k=${k}]`, tr).value), o = services()[+tr.dataset.svc], rule = g('rule'); return { ...o, n: g('n'), f: g('f'), cat: g('cat'), r: P(g('r')), d: parseInt(g('d')) || 45, c: g('c'), rule, ap: rule === o.rule ? o.ap : { normal: MF, after: 'South African Public Holidays and Saturdays and Sundays', all: 'All Hours' }[rule] }; });
+/* Records from a backup: merge, then save only what was new. */
+function takeAll(o) {
+  if (!o || o.app !== 'anita-bookings') throw Error('That is not a backup from this app.');
+  const before = {}; for (const k of 'bcig') before[k] = Object.fromEntries(Object.entries(S[k]).map(([i, r]) => [i, r.u])); const n = merge(o);
+  for (const k of 'bcig') { const l = Object.values(S[k]).filter(r => before[k][r.id] !== r.u); if (l.length) store.save(k, l); } return n;
+}
+document.addEventListener('click', e => { const el = e.target.closest('[data-a]'); if (!el || el.disabled) return; const f = A[el.dataset.a]; if (f) f(el.dataset.v, el, e); });
+document.addEventListener('pick', e => {
+  const i = e.target.id, n = e.detail;
+  if (i === 'bcl') { const c = clientBy(n); if (c) { if (c.ct) $('#bct').value = c.ct; if (c.rt) { $('#brt').value = c.rt; E.rt = c.rt; } else if (E.isNew) { const p = bookings().filter(b => b.cl === c.n && b.ct).pop(); if (p && !$('#bct').value) $('#bct').value = p.ct; } drawSvc(); } }
+  if (i === 'dbt') { billTo(n); render(); } if (i === 'sn') { V.sn = (clientBy(n) || {}).n || n; render(); }
+});
+document.addEventListener('input', e => {
+  const i = e.target.id, v = e.target.value, d = e.target.dataset;
+  if (i === 'txq') { V.q = v; V.pg = 0; render(); } else if (i === 'cq') { V.cq = v; V.cpg = 0; render(); } else if (i === 'bco') calc();
+  else if (d.rate) { E.r[d.rate] = P(v); calc(); } else if (d.rr) { E.rest[d.rr].q = 1; E.rest[d.rr].r = P(v); calc(); } else if (d.rn) { const n = norm(v); n ? E.rest[d.rn].n = n : delete E.rest[d.rn].n; calc(); }
+});
+document.addEventListener('change', async e => {
+  const t = e.target, i = t.id, v = t.value, d = t.dataset, D = V.draft;
+  if (d.sel) { t.checked ? V.sel.add(d.sel) : V.sel.delete(d.sel); render(); } else if (i === 'txall') { txList().forEach(b => t.checked ? V.sel.add(b.id) : V.sel.delete(b.id)); render(); }
+  else if (i === 'txf') { V.from = v; V.pg = 0; render(); } else if (i === 'txt') { V.to = v; V.pg = 0; render(); } else if (i === 'txs') { V.st = v; V.pg = 0; render(); }
+  else if (i === 'cald' && v) { V.d = v; render(); } else if (i === 'calph') { V.ph = v; render(); }
+  else if (i === 'sf') { V.sf = v; render(); } else if (i === 'sto') { V.sto = v || today(); render(); } else if (i === 'so') { V.so = t.checked; render(); }
+  else if (i === 'bd' && v) { E.d = v; if (E.isNew) E.id = newId(v); drawSvc(); } else if (i === 'bt') { E.t = v; drawSvc(); } else if (i === 'be') { E.e = v; E.manE = !!v; calc(); } else if (i === 'brt') { E.rt = v; drawSvc(); } else if (i === 'bpy') { E.py = v; calc(); } else if (d.rc) { E.rest[d.rc].c = v; calc(); }
+  else if (d.dsel) { t.checked ? D.ids.add(d.dsel) : D.ids.delete(d.dsel); render(); } else if (t.name === 'dvt') { D.vt = v; render(); } else if (i === 'dfrom' || i === 'dto') { D[i.slice(1)] = v; D.ids = new Set(pool().map(b => b.id)); render(); } else if (i === 'dd' && v) { D.d = v; render(); } else if (/^d[di]l\d$/.test(i)) { D[i.slice(1, 3)][+i[3]] = v; render(); } else if (i === 'dvn') { D.vn = norm(v); render(); } else if (i === 'dfee') { D.fee = v; render(); }
+  else if (i === 'fxl' && t.files[0]) run(async () => { toast('Reading workbook…'); V.imp = await readWorkbook(await t.files[0].arrayBuffer()); render(); toast('Workbook read.'); }); else if (i === 'fbk' && t.files[0]) run(async () => { const n = takeAll(JSON.parse(await t.files[0].text())); render(); toast(n + ' records added or updated.'); });
+});
+let rq; onChange = () => { clearTimeout(rq); rq = setTimeout(() => { if (!$('#app').hidden && !['rate'].includes(V.tab) && !(V.tab === 'inv' && V.draft) && !(document.activeElement.dataset && 'combo' in document.activeElement.dataset)) render(); }, 60); };
+const open = () => { $('#gate').hidden = true; $('#app').hidden = false; if (!bookings().length && !clients().length) V.tab = 'data'; render(); syncLabel(); };
+
+/* ---------- start ---------- */
+if (HOST === 'claude') { store = claudeStore(); store.start(err => { if (err) $('#gate').innerHTML = `<div class="gate"><img src="logo.png" alt="Vital Recovery"><p>${esc(err)}</p></div>`; else open(); }); }
+else {
+  store = githubStore(); addEventListener('beforeunload', () => store.flush && !$('#app').hidden && store.flush());
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { });
+  store.hasLocal().then(has => {
+    $('#gate').innerHTML = `<form class="gate"><img src="logo.png" alt="Vital Recovery"><h1>Booking calendar</h1><p>${has ? 'Enter the practice’s access code.' : 'First time on this device. Choose an access code of at least 8 characters, or enter the practice’s code if it already uses the app. The code encrypts the client records and cannot be recovered, so keep it safe.'}</p><label>Access code <input id="code" type="password" minlength="${has ? 1 : 8}" required autocomplete="${has ? 'current' : 'new'}-password"></label>${has ? '' : '<label>Repeat the code <input id="code2" type="password" required autocomplete="new-password"></label>'}<button class="pri">${has ? 'Open' : 'Start'}</button><p id="gerr" role="alert"></p></form>`;
+    $('#gate form').onsubmit = async e => { e.preventDefault(); const c = $('#code').value, b = $('#gate button'); $('#gerr').textContent = ''; if (!has && c !== $('#code2').value) return $('#gerr').textContent = 'The two codes are not the same.'; b.disabled = true; try { if (has) await store.unlock(c); else { await store.create(c); store.begin(); } open(); } catch (x) { $('#gerr').textContent = x.name === 'OperationError' ? 'That code does not open the records on this device.' : x.message; b.disabled = false; } };
+  }).catch(() => $('#gate').innerHTML = '<div class="gate"><p>This browser does not allow the app to keep records. Leave private browsing and open it again.</p></div>');
+}
