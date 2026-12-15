@@ -411,14 +411,15 @@ function gate(step, o = {}) {
   if (!set) {
     const setup = HOST === 'github' ? '<hr><p><b>Not Den or Beunda?</b> Open the setup file you were sent:</p><input type="file" id="sfile" accept=".json" aria-label="Setup file">' : '';
     form('Booking calendar', `<p>First time here. A full administrator sets up the practice, then gives everyone else a setup code.</p>${who(L.filter(u => u.role === 'full'))}`, 'Set up the practice', async () => { const u = me(); choose(u, rnd(32), 'Practice set up'); }, step === 'first' ? '' : setup);
-    const s = $('#sfile'); if (s) s.onchange = async () => { try { await store.takeSetup(await s.files[0].text()); await store.look(); gate('', { has: true }); } catch (x) { $('#gerr').textContent = x instanceof SyntaxError ? 'That is not a setup file from this app.' : x.message; } }; return;
+    return sfile();
   }
+  function sfile() { const s = $('#sfile'); if (s) s.onchange = async () => { try { await store.takeSetup(await s.files[0].text()); await store.look(); gate('', { has: true }); } catch (x) { $('#gerr').textContent = x instanceof SyntaxError ? 'That is not a setup file from this app.' : x.message; } }; }
   form('Booking calendar', `${who(L)}<label id="gl">Access code <input id="code" type="password" autocomplete="current-password"></label><p id="gh" class="sub"></p>`, 'Open', async () => {
     const u = me(), c = $('#code').value;
     if (u.k) { const raw = await unwrap(c, u.k); await store.use(raw); const v = userBy(u.id); if (!v || v.off) throw Error('This profile is blocked. Speak to Den or Beunda.'); return enter(v, 'Logged in'); }
     if (u.p) { const raw = await unwrap(cleanSetup(c), u.p); return choose(u, raw, 'Logged in'); }
     throw Error(`${u.n} needs a setup code first. Ask Den, Beunda${u.role === 'user' ? ', Celine or Anita' : ''} to make one on the Users tab.`);
-  });
+  }, HOST === 'github' ? '<details class="hist"><summary>Forgot your code, or sent a setup file?</summary><p>Ask Den, Beunda, Celine or Anita to reset your code. Then open the setup file they send you:</p><input type="file" id="sfile" accept=".json" aria-label="Setup file"></details>' : '<p class="sub">Forgot your code? Ask Den, Beunda, Celine or Anita to reset it on the Users tab.</p>'); sfile();
   const hint = () => { const u = L.find(x => x.id === $('#gw').value), n = u && !u.k; $('#gl').firstChild.textContent = n ? 'Setup code ' : 'Access code '; $('#code').type = n ? 'text' : 'password'; $('#gh').textContent = n ? 'First time: enter the setup code you were given, then choose your own access code.' : ''; }; $('#gw').onchange = hint; hint();
 }
 

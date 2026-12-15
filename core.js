@@ -243,10 +243,12 @@ function githubStore() {
     async use(raw) {
       key = await imp(raw); self.raw = raw; const o = await unseal(JSON.parse(await idb('readonly', s => s.get('box'))), key);
       Object.keys(S.g).filter(i => i.startsWith('u-')).forEach(i => delete S.g[i]); dev = o.dev || {}; merge(o); state('Saved on this device');
+      const prev = await idb('readonly', s => s.get('prev'));                              // records this device had before a setup file was opened on it
+      if (prev) { try { const p = await unseal(JSON.parse(prev), key); if (!dev.repo) dev = p.dev || {}; merge(p); await writeLocal(); await idb('readwrite', s => s.delete('prev')); } catch { } }
     },
     async create(raw) { key = await imp(raw); self.raw = raw; state('Saved on this device'); },
     begin() { if (started) return; started = true; self.sync(); setInterval(() => document.visibilityState === 'visible' && self.sync(), 30000); addEventListener('online', () => self.sync()); },
-    async takeSetup(text) { const o = JSON.parse(text); if (o.app !== 'anita-setup' || !o.box || o.box.v !== 2) throw Error('That is not a setup file from this app.'); await idb('readwrite', s => s.put(JSON.stringify(o.box), 'box')); },
+    async takeSetup(text) { const o = JSON.parse(text); if (o.app !== 'anita-setup' || !o.box || o.box.v !== 2) throw Error('That is not a setup file from this app.'); const was = await idb('readonly', s => s.get('box')); if (was && !(await idb('readonly', s => s.get('prev')))) await idb('readwrite', s => s.put(was, 'prev')); await idb('readwrite', s => s.put(JSON.stringify(o.box), 'box')); Object.keys(S.g).filter(i => i.startsWith('u-')).forEach(i => delete S.g[i]); self.old = false; },
     async setupFile() { await writeLocal(); return JSON.stringify({ app: 'anita-setup', box: JSON.parse(await idb('readonly', s => s.get('box'))) }); },
     save() { state('Saving…'); clearTimeout(tSave); tSave = setTimeout(self.flush, 250); clearTimeout(tSync); tSync = setTimeout(() => self.sync(), 2500); },
     async flush() { if (!key) return; try { await writeLocal(); state(dev.repo ? 'Saved here, sync waiting' : 'Saved on this device'); } catch (e) { state('Not saved on this device: ' + e.message, 1); } },
