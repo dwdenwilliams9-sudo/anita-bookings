@@ -11,8 +11,8 @@ async function readWorkbook(buf) {
   const sh = n => wb.worksheets.find(w => key(w.name) === key(n));
   const R = { b: [], c: [], g: [], skipped: 0, total: 0, checks: {} };
   const ds = sh('DATA (Corrected)'); if (!ds) throw Error('No sheet named “DATA (Corrected)” in this workbook.');
-  const names = {}; live('c').forEach(c => names[key(c.n)] = c);
-  const addC = (n, o = {}) => { n = norm(n); const k = key(n); if (!n || k === 'type here new name and surname') return null; if (!names[k]) { const c = { id: 'c' + hash(k), n, gn: '', g: '', no: '', ct: '', rt: '', vn: '', em: '', ph: '', a: ['', '', ''], ...o }; names[k] = c; R.c.push(c); } return names[k]; };
+  const names = {}; live('c').forEach(c => names[fold(c.n)] = c);
+  const addC = (n, o = {}) => { n = norm(n); const k = fold(n); if (!n || k === 'type here new name and surname') return null; if (!names[k]) { const c = { id: 'c' + hash(key(n)), n, gn: '', g: '', no: '', ct: '', rt: '', vn: '', em: '', ph: '', a: ['', '', ''], ...o }; names[k] = c; R.c.push(c); } return names[k]; };
   const cl = sh('List of Clients'); if (cl) cl.eachRow((r, n) => n > 1 && addC(txt(cellV(r.getCell(1)))));
   const head = {}; ds.getRow(1).eachCell((c, n) => head[key(cellV(c))] = n);
   const at = (r, h) => head[key(h)] ? cellV(r.getCell(head[key(h)])) : null;
@@ -45,14 +45,14 @@ async function readWorkbook(buf) {
   if (iv) {
     const g = a => txt(cellV(iv.getCell(a)));
     if (g('H26')) R.g.push({ id: 'letter', v: { left: ['B3', 'B4', 'B5'].map(g), right: ['E3', 'E4', 'E5', 'E6', 'E7'].map(g), bank: ['H26', 'H27', 'H28', 'H29'].map(g), foot: ['B31', 'B32', 'B33'].map(g) } });
-    const bt = g('B14'); if (bt && !names[key(bt)]) addC(bt, { a: [g('B10'), g('B11'), g('B15')], vn: g('C16'), org: 1 });
+    const bt = g('B14'); if (bt && !names[fold(bt)]) addC(bt, { a: [g('B10'), g('B11'), g('B15')], vn: g('C16'), org: 1 });
   }
   return R;
 }
 function applyImport(R) {
-  if (R.c.length) put('c', R.c);
-  R.g.forEach(r => { if (!S.g[r.id]) setCfg(r.id, r.v); });
-  if (R.b.length) put('b', R.b);
+  if (R.c.length) put('c', R.c, 1);
+  R.g.forEach(r => { const o = cfg(r.id); if (!o || (Array.isArray(o) && !o.length)) setCfg(r.id, r.v, 1); });
+  if (R.b.length) put('b', R.b, 1);
 }
 /* Rows of the original workbook whose figures do not agree with each other. */
 const CHECKS = {

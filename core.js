@@ -19,6 +19,9 @@ const t2m = t => { const [h, m] = t.split(':').map(Number); return h * 60 + m; }
 const m2t = m => { m = Math.min(m, 1439); return pad(Math.floor(m / 60)) + ':' + pad(m % 60); };
 const norm = s => String(s ?? '').trim().replace(/\s+/g, ' ');
 const key = s => norm(s).toLowerCase();
+/* Names compared without capitals, accents, dots or extra spaces, so one client is not added twice. */
+const fold = s => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/['’`]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+function lev(a, b) { let p = Array.from({ length: b.length + 1 }, (_, i) => i); for (let i = 1; i <= a.length; i++) { const c = [i]; for (let j = 1; j <= b.length; j++) c[j] = Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + (a[i - 1] !== b[j - 1])); p = c; } return p[b.length]; }
 const uid = () => Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-4);
 const hash = s => { let a = 5381, b = 52711; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = (a * 33 ^ c) >>> 0; b = (b * 31 + c) >>> 0; } return a.toString(36) + b.toString(36); };
 
@@ -30,7 +33,7 @@ const COLS = [
   ['IC', 'ICE', 'Ice bath'], ['TO', 'Towel ', 'Towel'], ['OT', 'Other', 'Other']];
 const COL = Object.fromEntries(COLS.map(c => [c[0], c]));
 
-/* List of Services sheet. rule: normal = Mon-Fri, after = weekends and public holidays, all = any time. */
+/* List of Services sheet. rule: normal = Mon-Fri 8:00-17:00, after = all other times, all = any time. */
 const NH = 'PHYSIO NORMAL HOURS (8:00-17:00 MON-FRI)', Q3 = 'Single, Double, Triple', MF = '8:00-17:00 MON-FRI';
 const SERVICES = [
   { id: 's1', n: NH, f: 'INITIAL SESSION', cat: 'Medical Aid', r: 750, d: 45, q: Q3, ap: MF, c: 'FN', rule: 'normal' },
@@ -61,8 +64,8 @@ function holidays(y) {
   return hc[y] = o;
 }
 const holiday = d => holidays(+d.slice(0, 4))[d] || (cfg('hols', []).find(h => h.d === d) || {}).n || '';
-/* After-hours rates are only for weekends and public holidays, so a weekday is normal at any time of day. */
-function dayKind(d) { const w = toD(d).getDay(); return w === 0 || w === 6 || holiday(d) ? 'after' : 'normal'; }
+/* After hours = weekends, public holidays, and weekdays before 8:00 or from 17:00, going by the start time. */
+function dayKind(d, t) { const w = toD(d).getDay(), m = t ? t2m(t) : 480; return w === 0 || w === 6 || holiday(d) || m < 480 || m >= 1020 ? 'after' : 'normal'; }
 
 /* ---------- state: three collections of records, each {…, u: time changed, x: 1 if deleted} ---------- */
 const S = { b: {}, c: {}, i: {}, g: {} };
@@ -73,7 +76,9 @@ const services = () => cfg('services', SERVICES).map(s => s.rule === 'normal' &&
 const live = k => Object.values(S[k]).filter(r => !r.x);
 const bookings = () => live('b');
 const clients = () => live('c').sort((a, b) => a.n.localeCompare(b.n, undefined, { sensitivity: 'base' }));
-const clientBy = n => { const k = key(n); return live('c').find(c => key(c.n) === k); };
+const clientBy = n => { const k = key(n), f = fold(n), l = live('c'); return k ? l.find(c => key(c.n) === k) || (f && l.find(c => fold(c.n) === f)) || undefined : undefined; };
+/* Clients already listed whose name looks like the typed one: same first name, or a spelling slip. */
+function similar(n) { const f = fold(n), a = f.split(' ')[0]; if (f.length < 2) return []; return clients().filter(c => { const g = fold(c.n); return g !== f && (g.split(' ')[0] === a || g.startsWith(f) || (f.length > 3 && lev(f, g) <= (f.length > 6 ? 2 : 1))); }).slice(0, 12); }
 const lineSum = b => r2(b.l.reduce((t, l) => t + l.q * l.r, 0));
 const due = b => b.st === 'x' ? 0 : num(b.pay);
 const out = b => b.st === 'x' ? 0 : r2(num(b.pay) - num(b.pd));
@@ -82,12 +87,12 @@ const STN = { cancelled: 'Cancelled', over: 'Overpaid', paid: 'Paid', nil: 'No c
 const docOf = (k, r) => k === 'b' ? 'b-' + r.id.slice(0, 6) : k === 'i' ? 'i-' + r.id.slice(0, 6) : k === 'c' ? 'c-' + (parseInt(r.id.slice(-2), 36) % 8) : 'g';
 
 let store, onChange = () => { };
-function put(k, recs) {                                  // save one or more records everywhere
-  recs = [].concat(recs); const u = Date.now();
+function put(k, recs, at) {                              // save one or more records everywhere; at = 1 for workbook rows, so any later edit wins
+  recs = [].concat(recs); const u = at || Date.now();
   recs.forEach(r => { r.u = Math.max(u, ((S[k][r.id] || {}).u || 0) + 1); S[k][r.id] = r; });
   store.save(k, recs); onChange();
 }
-const setCfg = (id, v) => put('g', { id, v });
+const setCfg = (id, v, at) => put('g', { id, v }, at);
 const drop = (k, r) => put(k, { id: r.id, x: 1, ...(k === 'c' ? { n: r.n } : {}), ...(k === 'b' ? { d: r.d, l: [] } : {}) });
 function merge(from) {                                   // newest change of each record wins
   let n = 0;
@@ -130,6 +135,7 @@ function claudeStore() {
       db = window.claude && await window.claude.use('db');
       if (!db) return ready('This view cannot reach the app’s data. Open the app signed in to claude.ai.');
       let first = true;
+      try { const r = await fetch('seed.json'); if (r.ok) merge(await r.json()); else throw 0; } catch { setTimeout(() => toast('The client list could not be read. Reload the app.', 1), 500); }   // the practice's workbook; saved changes are laid over it
       const timer = setTimeout(() => state('Data not reached yet – still trying', 1), 10000);
       db.collection('vital').onSnapshot(snap => {
         const f = { b: {}, c: {}, i: {}, g: {} };
