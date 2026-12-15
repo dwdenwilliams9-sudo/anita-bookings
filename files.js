@@ -274,7 +274,7 @@ async function invoicePDF(v, print) {
   await outPDF(`Invoice ${v.no} ${v.bt}.pdf`, p, print);
 }
 const XL = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-const logoBuf = async ty => (await fetch(LOGO[ty])).arrayBuffer();
+const logoBuf = async ty => LOGO[ty].startsWith('data:') ? unb64(LOGO[ty].split(',')[1]).buffer : (await fetch(LOGO[ty])).arrayBuffer();
 async function invoiceXLSX(v) {
   const fx = fxNote(v), NF = isEuro(v) ? '"€"#,##0.00' : '"R"#,##0.00'; v = invDisp(v);
   await lib('exceljs.min.js'); const wb = new ExcelJS.Workbook(), ty = v.ty || 'V', ws = wb.addWorksheet(ty === 'V' ? 'VITAL Invoice' : 'Anita VAT Invoice', { views: [{ showGridLines: false }] }), L = letter(ty);
