@@ -299,15 +299,18 @@ async function invoiceXLSX(v) {
 }
 
 /* ---------- statements ---------- */
+/* What is owed on these sessions at a date, by age of the session. Overpayments settle the oldest sessions first. */
+function ageOf(all, to) {
+  const age = [0, 0, 0, 0], end = toD(to || today()); let cr = 0; all.forEach(b => { const dd = Math.round((end - toD(b.d)) / 864e5), o = out(b); if (o < 0) cr -= o; else age[dd <= 30 ? 0 : dd <= 60 ? 1 : dd <= 90 ? 2 : 3] += o; });
+  for (let i = 3; i >= 0; i--) { const x = Math.min(cr, age[i]); age[i] -= x; cr -= x; } age[0] -= cr; return age.map(r2);
+}
 function statement(name, from, to, open) {
   const k = key(name), mem = new Set(live('c').filter(c => key(c.n) === k || key(c.g) === k).map(c => key(c.n))); mem.add(k);
   const all = bookings().filter(b => mem.has(key(b.cl)) && b.st !== 'x' && (!to || b.d <= to)).sort((a, b) => a.d < b.d ? -1 : 1);
   const bf = r2(all.filter(b => from && b.d < from).reduce((t, b) => t + out(b), 0));
   let rows = all.filter(b => !from || b.d >= from); if (open) rows = rows.filter(b => Math.abs(out(b)) > .005);
-  const sum = f => r2(rows.reduce((t, b) => t + f(b), 0)), age = [0, 0, 0, 0], end = toD(to || today());
-  let cr = 0; all.forEach(b => { const dd = Math.round((end - toD(b.d)) / 864e5), o = out(b); if (o < 0) cr -= o; else age[dd <= 30 ? 0 : dd <= 60 ? 1 : dd <= 90 ? 2 : 3] += o; });
-  for (let i = 3; i >= 0; i--) { const x = Math.min(cr, age[i]); age[i] -= x; cr -= x; } age[0] -= cr;      // overpayments settle the oldest sessions first
-  return { name, from, to: to || today(), rows, bf, pay: sum(due), pd: sum(b => num(b.pd)), out: sum(out), bal: r2(bf + sum(out)), age: age.map(r2), multi: mem.size > 1, c: clientBy(name) || {}, open };
+  const sum = f => r2(rows.reduce((t, b) => t + f(b), 0));
+  return { name, from, to: to || today(), rows, bf, pay: sum(due), pd: sum(b => num(b.pd)), out: sum(out), bal: r2(bf + sum(out)), age: ageOf(all, to), multi: mem.size > 1, c: clientBy(name) || {}, open };
 }
 const desc = b => b.f ? 'International transfer fee' : b.l.map(l => (l.n || COL[l.c][2].replace('Physiotherapy services', 'Physio').replace(' (oxygen)', '')) + (l.q > 1 ? ' x' + l.q : '')).join(', ') + (b.co ? ' (combo)' : '') || b.cc || 'Session';
 /* What makes up one transaction: services, any price adjustment, the payment and what is left. */
@@ -387,6 +390,7 @@ async function statementXLSX(s) {
 const MON = Object.fromEntries(MN.map((m, i) => [m, i + 1])), MNY = /^-?R[\d,]+\.\d\d$/;
 function cellOf(td) {
   const c = td.cloneNode(true); c.querySelectorAll('button.quiet').forEach(e => e.remove()); c.querySelectorAll('br').forEach(e => e.replaceWith(' '));
+  const bx = c.querySelector('input[type=checkbox][data-ml]'); if (bx) return { s: bx.hasAttribute('checked') ? 'Yes' : 'No', v: bx.hasAttribute('checked') ? 'Yes' : 'No', k: 's' };
   const f = c.querySelector('select,input:not([type=checkbox])'); let s = f ? f.tagName === 'SELECT' ? (f.querySelector('option[selected]') || f.options[0] || {}).textContent : f.getAttribute('value') : c.textContent; s = norm(s || ''); let m;
   if (MNY.test(s)) return { s, v: td.dataset.x ? +td.dataset.x : +s.replace(/[R,]/g, ''), k: 'm' };
   if (/^\d+(\.\d+)?%$/.test(s)) return { s, v: r2(parseFloat(s)) / 100, k: 'p' };
@@ -398,7 +402,7 @@ function cellOf(td) {
 const addTable = (h, heads, rows) => ({ h, heads, right: heads.map(() => false), rows: rows.map(r => ({ c: r.map(x => ({ s: String(x ?? ''), v: x ?? null, k: 's' })) })) });
 function pageModel() {
   const keep = { ...V }, tab = V.tab; V.full = true; V.pg = V.cpg = V.apg = 0; let html;
-  try { html = tab === 'cal' && fold(V.cs).length < 2 ? calList() : { cal, tx, inv, stm, phy, cli, rate, data, usr, aud }[tab](); } finally { Object.keys(V).forEach(k => k in keep || delete V[k]); Object.assign(V, keep); }
+  try { html = tab === 'cal' && fold(V.cs).length < 2 ? calList() : { cal, tx, inv, stm, age, phy, cli, rate, data, usr, aud }[tab](); } finally { Object.keys(V).forEach(k => k in keep || delete V[k]); Object.assign(V, keep); }
   const T = document.createElement('template'); T.innerHTML = html; const R = T.content, title = norm((R.querySelector('h1') || {}).textContent || 'Page'), S = [];
   R.querySelectorAll('table').forEach(t => {
     const H = [...t.querySelectorAll('thead th')], use = H.map((h, i) => norm(h.textContent) ? i : -1).filter(i => i >= 0), right = use.map(i => H[i].classList.contains('n'));
@@ -410,7 +414,7 @@ function pageModel() {
   if (tab === 'rate') { const y = +V.d.slice(0, 4), L = letter(); S.push(addTable('Physios', ['Physio'], physios().map(p => [p])), addTable(`Public holidays ${y}`, ['Date', 'Holiday'], [...Object.entries(holidays(y)), ...cfg('hols', []).map(h => [h.d, h.n])].sort().map(([d, n]) => [dmy(d), n])), addTable('Setup', ['Item', 'Value'], [['Standard VAT rate', vatRate() + '%'], ['Next invoice number', nextInvNo()], ['Practice and address', L.left.filter(Boolean).join(', ')], ['Contact and registration', L.right.filter(Boolean).join(', ')], ['Banking details', L.bank.filter(Boolean).join(', ')]])); }
   if (tab === 'data') { const B = bookings(); S.push(addTable('Records in the app', ['Records', 'Number'], [['Sessions', B.filter(b => !b.f).length], ['Clients', clients().length], ['Invoices', live('i').length], ['Physios', physios().length], ['Audit trail entries', live('a').length]]), addTable('Rows to check from the workbook', ['Check', 'Rows'], Object.values(CHECKS).map(([n, f]) => [n, B.filter(f).length]))); S.slice(-2).forEach(s => { s.right[1] = true; s.rows.forEach(r => r.c[1].k = 'n'); }); }
   const per = (a, b) => a || b ? `${a ? dmy(a) : 'Start'} to ${b ? dmy(b) : 'latest'}` : '', so = (v, t) => v ? t + v : '';
-  const sub = { tx: [per(V.from, V.to), so(V.q, 'Search: '), V.mth && 'Paid by: ' + (V.mth === 'none' ? 'not recorded' : V.mth), V.st !== 'all' && 'Status: ' + (STN[V.st] || { owing: 'Any amount owing', uninv: 'Not invoiced yet' }[V.st] || (CHECKS[V.st] || [''])[0])], cal: [so(V.ph, 'Physio: '), fold(V.cs).length > 1 && 'Name: ' + norm(V.cs)], phy: [phyPer()], cli: [so(V.cq, 'Search: ')], aud: [per(V.auf, V.auz), so(V.auu, 'User: '), so(V.aut, 'Action: '), so(V.auq, 'Search: ')], stm: ['At ' + dmy(today())] }[tab] || [];
+  const sub = { tx: [per(V.from, V.to), so(V.q, 'Search: '), V.mth && 'Paid by: ' + (V.mth === 'none' ? 'not recorded' : V.mth), V.st !== 'all' && 'Status: ' + (STN[V.st] || { owing: 'Any amount owing', uninv: 'Not invoiced yet' }[V.st] || (CHECKS[V.st] || [''])[0])], cal: [so(V.ph, 'Physio: '), fold(V.cs).length > 1 && 'Name: ' + norm(V.cs)], phy: [phyPer()], cli: [so(V.cq, 'Search: ')], aud: [per(V.auf, V.auz), so(V.auu, 'User: '), so(V.aut, 'Action: '), so(V.auq, 'Search: ')], age: ['At ' + dmy(V.ad || today()), so(V.agq, 'Search: ')], stm: [V.mail ? 'To ' + dmy(V.md) : 'At ' + dmy(today())] }[tab] || [];
   return { title, sub: sub.filter(Boolean).join('  |  '), S: S.filter(s => s.rows.length) };
 }
 const pageName = M => (M.title + (M.sub ? ' ' + M.sub : '')).replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, ' ').slice(0, 90).trim();

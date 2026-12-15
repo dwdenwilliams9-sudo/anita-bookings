@@ -1,12 +1,12 @@
 /* Screens */
 'use strict';
-const V = { tab: 'cal', cal: innerWidth < 700 ? 'day' : 'week', d: today(), q: '', from: '', to: '', st: 'all', sel: new Set(), pg: 0, cq: '', cpg: 0, iv: null, draft: null, sn: '', sf: '', sto: today(), so: false, sdt: true, imp: null, ph: '', cs: '', pf: today().slice(0, 8) + '01', pt: iso(new Date(+today().slice(0, 4), +today().slice(5, 7), 0)), pp: null };
+const V = { tab: 'cal', cal: innerWidth < 700 ? 'day' : 'week', d: today(), q: '', from: '', to: '', st: 'all', sel: new Set(), pg: 0, cq: '', cpg: 0, iv: null, draft: null, sn: '', sf: '', sto: today(), so: false, sdt: true, imp: null, ph: '', cs: '', pf: today().slice(0, 8) + '01', pt: iso(new Date(+today().slice(0, 4), +today().slice(5, 7), 0)), pp: null, ad: today(), agq: '', mail: false, md: iso(new Date(+today().slice(0, 4), +today().slice(5, 7), 0)), mo: null };
 try { Object.assign(V, JSON.parse(localStorage.getItem('ab-view') || '{}')); } catch { }
 const remember = () => { try { localStorage.setItem('ab-view', JSON.stringify({ cal: V.cal })); } catch { } };
-const TABS = [['cal', 'Calendar'], ['tx', 'Transactions'], ['inv', 'Invoices'], ['stm', 'Statements'], ['phy', 'Physio summary'], ['cli', 'Clients'], ['rate', 'Rates & setup'], ['data', 'Data Input'], ['usr', 'Users'], ['aud', 'Audit trail']], ADMIN_TABS = ['phy', 'rate', 'data', 'usr', 'aud'];
+const TABS = [['cal', 'Calendar'], ['tx', 'Transactions'], ['inv', 'Invoices'], ['stm', 'Statements'], ['age', 'Age analysis'], ['phy', 'Physio summary'], ['cli', 'Clients'], ['rate', 'Rates & setup'], ['data', 'Data Input'], ['usr', 'Users'], ['aud', 'Audit trail']], ADMIN_TABS = ['phy', 'rate', 'data', 'usr', 'aud'];
 const tabs = () => TABS.filter(([k]) => isAdmin() || !ADMIN_TABS.includes(k));
 /* Actions only administrators may take. */
-const ADMIN = ['pxl', 'phopen', 'commdlg', 'commsave', 'blk', 'blkedit', 'blksave', 'blkdel', 'bdel', 'cdel', 'ivvoid', 'xl', 'bk', 'svcsave', 'svcadd', 'svcdel', 'setsave', 'letsave', 'numsave', 'syncon', 'syncoff', 'syncnow', 'uadd', 'uaddok', 'ucode', 'urole', 'uoff', 'uon'];
+const ADMIN = ['mlopen', 'mlsave', 'mlsend', 'pxl', 'phopen', 'commdlg', 'commsave', 'blk', 'blkedit', 'blksave', 'blkdel', 'bdel', 'cdel', 'ivvoid', 'xl', 'bk', 'svcsave', 'svcadd', 'svcdel', 'setsave', 'letsave', 'numsave', 'syncon', 'syncoff', 'syncnow', 'uadd', 'uaddok', 'ucode', 'urole', 'uoff', 'uon'];
 const H0 = 6, H1 = 21, PX = 52, HUE = ['#2f55d4', '#b3261e', '#0f766e', '#8a4b08', '#7a2e8e', '#3f6212', '#9d174d', '#155e75'];
 const hue = p => { const i = physios().indexOf(p); return i < 0 ? '#4b5563' : HUE[i % HUE.length]; };
 let tT; function toast(t, bad) { const e = $('#toast'); e.textContent = t; e.className = 'on' + (bad ? ' bad' : ''); clearTimeout(tT); tT = setTimeout(() => e.className = '', bad ? 7000 : 3500); }
@@ -18,7 +18,7 @@ function render() {
   if (!U) return; if (!tabs().some(([k]) => k === V.tab)) V.tab = 'cal'; $$('[data-admin]').forEach(e => e.hidden = !isAdmin()); $('#me').textContent = U.n;
   const a = document.activeElement, f = a && a.id && $('#main').contains(a) ? [a.id, a.selectionStart] : null, sy = $('.grid') ? $('.grid').scrollTop : null;
   $('#tabs').innerHTML = tabs().map(([k, n]) => `<button data-a="tab" data-v="${k}"${V.tab === k ? ' aria-current="page"' : ''}>${n}</button>`).join('');
-  $('#main').innerHTML = tools() + { cal, tx, inv, stm, phy, cli, rate, data, usr, aud }[V.tab]();
+  $('#main').innerHTML = tools() + { cal, tx, inv, stm, age, phy, cli, rate, data, usr, aud }[V.tab]();
   const g = $('.grid'); if (g) g.scrollTop = sy ?? ($('.nt .ev') ? 0 : (8 - H0) * PX - 14);
   if (f) { const e = document.getElementById(f[0]); if (e) { e.focus({ preventScroll: true }); try { e.setSelectionRange(f[1], f[1]); } catch { } } }
   $$('[data-combo]', $('#main')).forEach(combo);
@@ -179,11 +179,45 @@ function draftView() {
 }
 
 /* ---------- statements ---------- */
+/* ---------- age analysis ---------- */
+function ageRows(to) { const G = {}; bookings().filter(b => b.st !== 'x' && b.d <= to).forEach(b => (G[b.cl] = G[b.cl] || []).push(b)); return Object.entries(G).map(([n, l]) => { const a = ageOf(l, to); return { n, a, t: r2(l.reduce((t, b) => t + out(b), 0)) }; }).filter(x => Math.abs(x.t) > .004 || x.a.some(v => Math.abs(v) > .004)); }
+function age() {
+  const to = V.ad || today(), q = fold(V.agq), l = ageRows(to).filter(x => !q || fold(x.n).includes(q)).sort((a, b) => a.n.localeCompare(b.n)), T = [0, 1, 2, 3].map(i => r2(l.reduce((t, x) => t + x.a[i], 0))), tot = r2(l.reduce((t, x) => t + x.t, 0)), pc = v => tot > 0 ? Math.round(v / tot * 100) + '%' : '';
+  const k = (n, v) => `<button class="lnk" data-a="agopen" data-v="${esc(n)}" title="Open the statement">${v}</button>`;
+  return `<div class="bar"><h1>Age analysis</h1><dl class="fig"><div><dt>Total outstanding</dt><dd class="hot">${money(tot)}</dd></div>${AG.map((h, i) => `<div><dt>${h}</dt><dd>${money(T[i])} <small>${pc(T[i])}</small></dd></div>`).join('')}</dl></div>
+  <div class="row filt"><input type="search" id="agq" placeholder="Search a client" value="${esc(V.agq)}" aria-label="Search a client"><label>At date <input type="date" id="agd" value="${to}"></label></div>
+  <p class="lead">Age counts from the date of the session. Click a client or an amount to open the statement. An amount in minus is money paid in advance.${to < today() ? ' Payments recorded after this date are already taken off.' : ''}</p>
+  ${l.length ? `<div class="scroll"><table class="tbl stack"><thead><tr><th>Client${AG.map(h => `<th class="n">${h}`).join('')}<th class="n">Total outstanding</tr></thead><tbody>${l.map(x => `<tr><td>${k(x.n, esc(x.n))}${x.a.map(v => `<td class="n">${Math.abs(v) > .004 ? k(x.n, money(v)) : money(0)}`).join('')}<td class="n">${k(x.n, money(x.t))}</tr>`).join('')}<tr class="tot"><td>Total${T.map(v => `<td class="n">${money(v)}`).join('')}<td class="n">${money(tot)}</tr></tbody></table></div>` : '<p class="empty">Nothing outstanding for this choice.</p>'}`;
+}
+
+/* ---------- month-end statement emails ----------
+   Everything is prepared here. mailer.linked() stays false until the practice's Outlook account is connected, and nothing is sent before that. */
+const mailer = { linked: () => false, account: () => '' };
+const MAIL0 = { on: 0, owe: 1, off: [], sub: 'Statement {month}: {client}', msg: 'Dear {client}\n\nPlease find attached your statement to {date}. The balance due is {balance}.\n\nOur banking details are on the statement. Please use your name as the payment reference.\n\nKind regards\nAnita van der Lingen Physiotherapy' };
+const mailCfg = () => ({ ...MAIL0, ...cfg('mail', {}) }), okMail = e => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(norm(e));
+const mailFill = (t, x) => t.replace(/\{client\}/g, x.n).replace(/\{month\}/g, toD(V.md).toLocaleString('en-ZA', { month: 'long', year: 'numeric' })).replace(/\{date\}/g, fd(V.md)).replace(/\{balance\}/g, money(x.t));
+function mailRows(c) {
+  const m = V.md.slice(0, 7), A = Object.fromEntries(ageRows(V.md).map(x => [x.n, x])), N = new Set(Object.keys(A)); if (!c.owe) bookings().forEach(b => b.st !== 'x' && b.d.slice(0, 7) === m && N.add(b.cl));
+  return [...N].map(n => { const cl = clientBy(n) || { n, id: '' }, x = A[n] || { n, t: 0, a: [0, 0, 0, 0] }; return { n, id: cl.id, em: norm(cl.em), t: x.t, old: r2(x.a[1] + x.a[2] + x.a[3]) }; }).filter(x => !c.owe || x.t > .004).sort((a, b) => a.n.localeCompare(b.n)).map(x => ({ ...x, ok: okMail(x.em), yes: okMail(x.em) && !c.off.includes(x.id) }));
+}
+function mailView() {
+  const c = V.mo || (V.mo = JSON.parse(JSON.stringify(mailCfg()))), l = mailRows(c), go = l.filter(x => x.yes), no = l.filter(x => !x.ok), s = go[0] || { n: 'Client name', t: 0 }, L = mailer.linked();
+  return `<div class="bar"><h1>Month-end statement emails</h1><button data-a="mlback">‹ Back to statements</button></div>
+  ${L ? `<p class="note">Sent from ${esc(mailer.account())}.</p>` : '<p class="note warn"><b>Outlook is not linked yet, so no emails are sent.</b> You can set everything up now. Sending starts only after the Outlook account is linked.</p>'}
+  <div class="two"><section class="card"><h2>Settings</h2><label class="ck"><input type="checkbox" id="mlon" ${c.on ? 'checked' : ''}> Email statements automatically at the end of each month</label><p class="sub">${c.on ? L ? 'Next run: ' + fd(V.md) + '.' : 'Switched on, and waiting for the Outlook link.' : 'Switched off.'}</p>
+  <label>Send to <select id="mlowe">${opt('1', 'Clients with a balance owing', String(+!!c.owe))}${opt('0', 'Those, and everyone with a session in the month', String(+!!c.owe))}</select></label><label>Month end <input type="date" id="mld" value="${V.md}"></label>
+  <label>Subject <input id="mlsub" value="${esc(c.sub)}"></label><label>Message <textarea id="mlmsg" rows="9">${esc(c.msg)}</textarea></label><p class="sub">The app fills in {client}, {month}, {date} and {balance}. The statement is attached as a PDF.</p>
+  <div class="row"><button class="pri" data-a="mlsave">Save</button><button data-a="mlsend" ${L ? '' : 'disabled title="Link the Outlook account first"'}>Send now</button></div></section>
+  <section class="card"><h2>Example</h2><p><b>From:</b> ${L ? esc(mailer.account()) : 'Outlook account, to be linked'}<br><b>To:</b> ${esc(s.em || '')}<br><b>Subject:</b> ${esc(mailFill(c.sub, s))}</p><p style="white-space:pre-wrap">${esc(mailFill(c.msg, s))}</p></section></div>
+  <h2>Statements to ${fd(V.md)}</h2><p class="sum">${go.length} of ${l.length} ready to send${no.length ? `. <b>${no.length} ${no.length === 1 ? 'client has' : 'clients have'} no valid email address.</b> Click Add email to enter one` : ''}.</p>
+  ${l.length ? `<div class="scroll"><table class="tbl stack"><thead><tr><th>Send<th>Client<th>Email address<th class="n">Balance<th class="n">Older than 30 days</tr></thead><tbody>${l.map(x => `<tr><td><input type="checkbox" data-ml="${x.id}" ${x.yes ? 'checked' : ''} ${x.ok ? '' : 'disabled'} aria-label="Send to ${esc(x.n)}"><td><button class="lnk" data-a="mlprev" data-v="${esc(x.n)}" title="See the statement">${esc(x.n)}</button><td>${x.id ? `<button class="lnk" data-a="cedit" data-v="${x.id}">${x.ok ? esc(x.em) : x.em ? esc(x.em) + ' (not valid)' : 'Add email'}</button>` : ''}<td class="n">${money(x.t)}<td class="n">${money(x.old)}</tr>`).join('')}<tr class="tot"><td>Total<td><td><td class="n">${money(l.reduce((t, x) => t + x.t, 0))}<td class="n">${money(l.reduce((t, x) => t + x.old, 0))}</tr></tbody></table></div>` : '<p class="empty">No statements for this month end.</p>'}`;
+}
 function stm() {
+  if (V.mail && isAdmin()) return mailView();
   const s = V.sn ? statement(V.sn, V.sf, V.sto, V.so) : null;
   const owe = {}; if (!s) bookings().forEach(b => { const o = out(b); if (Math.abs(o) > .005) owe[b.cl] = (owe[b.cl] || 0) + o; });
   const top = Object.entries(owe).sort((a, b) => b[1] - a[1]);
-  return `<div class="bar"><h1>Statements</h1>${s ? `<div class="row"><button class="pri" data-a="sprint">${HOST === 'github' ? 'Print statement' : 'Download PDF'}</button>${HOST === 'github' ? '<button data-a="spdf">Download PDF</button>' : ''}<button data-a="sxl">Download Excel</button></div>` : ''}</div>
+  return `<div class="bar"><h1>Statements</h1>${s ? `<div class="row"><button class="pri" data-a="sprint">${HOST === 'github' ? 'Print statement' : 'Download PDF'}</button>${HOST === 'github' ? '<button data-a="spdf">Download PDF</button>' : ''}<button data-a="sxl">Download Excel</button></div>` : ''}${isAdmin() ? '<button data-a="mlopen">Email statements at month end</button>' : ''}</div>
   <div class="row filt"><label>Client or group ${comboH('sn', V.sn, 'Search or pick a client')}</label><label>From <input type="date" id="sf" value="${V.sf}"></label><label>To <input type="date" id="sto" value="${V.sto}"></label><label class="ck"><input type="checkbox" id="so" ${V.so ? 'checked' : ''}> Open items only</label>${s ? `<label class="ck"><input type="checkbox" id="sdt" ${V.sdt ? 'checked' : ''}> Include transaction detail</label>` : ''}${s ? '<button data-a="sclear">All balances</button>' : ''}</div>
   ${s ? `<dl class="fig"><div><dt>Balance due</dt><dd class="hot">${money(s.bal)}</dd></div>${AG.map((h, i) => `<div><dt>${h}</dt><dd>${money(s.age[i])}</dd></div>`).join('')}</dl>
   <div class="scroll"><table class="tbl stack"><thead><tr><th>Date<th>Client<th>Services<th>Physio<th>Invoice<th>Receipt<th class="n">To pay<th class="n">Paid<th class="n">Outstanding</tr></thead><tbody>${s.bf ? `<tr><td>${fd(s.from)}<td><td>Balance brought forward<td><td><td><td><td><td class="n">${money(s.bf)}</tr>` : ''}${s.rows.map(b => { const k = t => `<button class="lnk" data-a="sdet" data-v="${b.id}" title="See what makes up this transaction">${t}</button>`; return `<tr><td>${fd(b.d)}<td>${k(esc(b.cl))}<td>${esc(desc(b))}<td>${esc(b.py)}<td>${invCell(b)}<td>${esc([b.m, b.rn, b.rd && fd(b.rd)].filter(Boolean).join(' · '))}<td class="n">${k(money(due(b)))}<td class="n">${k(money(num(b.pd)))}<td class="n">${k(money(out(b)))}</tr>`; }).join('')}<tr class="tot"><td>Grand Total<td><td><td><td><td>${[s.pay, s.pd, s.bal].map(x => `<td class="n"><button class="lnk" data-a="sdet" data-v="all" title="See all the detail">${money(x)}</button>`).join('')}</tr></tbody></table></div>`
@@ -375,7 +409,7 @@ const run = async (f, b) => { if (b) b.disabled = true; try { await f(); } catch
 const cur = () => S.i[V.iv];
 const A = {
   csx: () => { V.cs = ''; render(); }, cname: v => { V.cs = V.csn = v; render(); },
-  tab: v => { V.tab = v; V.iv = null; V.cs = ''; V.pp = null; render(); scrollTo(0, 0); }, view: v => { V.cal = v; remember(); render(); }, day: v => { V.d = v; V.cal = 'day'; V.cs = ''; render(); },
+  tab: v => { V.tab = v; V.iv = null; V.cs = ''; V.pp = null; V.mail = false; V.mo = null; render(); scrollTo(0, 0); }, view: v => { V.cal = v; remember(); render(); }, day: v => { V.d = v; V.cal = 'day'; V.cs = ''; render(); },
   nav: v => { if (v === '0') V.d = today(); else if (V.cal === 'month') { const d = toD(V.d.slice(0, 8) + '01'); d.setMonth(d.getMonth() + +v); V.d = iso(d); } else V.d = addD(V.d, v * (V.cal === 'week' ? 7 : 1)); render(); },
   slot: (v, el, e) => { const y = e.clientY - el.getBoundingClientRect().top, m = Math.floor((H0 * 60 + y / PX * 60) / 30) * 30; bookDlg(blank({ d: v, t: m2t(m), py: el.dataset.p || V.ph || ownPy() }), true); },
   book: () => bookDlg(blank({ t: '08:00', py: V.ph || ownPy() }), true), edit: v => S.b[v] && bookDlg(S.b[v]), close: closeD, askok: () => { closeD(); ASK(); },
@@ -391,6 +425,10 @@ const A = {
     for (const i of $$('[data-cp]')) { const p = physios()[+i.dataset.cp], t = norm(i.value).replace('%', '').replace(',', '.'), v = t === '' ? 0 : +t; if (!(v >= 0 && v <= 100)) { i.focus(); return toast(`Enter a percentage from 0 to 100 for ${p}.`, 1); } if (!r[p] && !v) continue; if (r[p] && commPct(p, '9999-12') === v) continue; r[p] = [...(r[p] || []).filter(x => x.m < m), { m, p: r2(v) }]; }
     setCfg('comm', { r }); closeD(); render(); toast('Commission saved.');
   },
+  agopen: v => { Object.assign(V, { tab: 'stm', mail: false, sn: v, sf: '', sto: V.ad || today(), so: true }); render(); scrollTo(0, 0); },
+  mlopen: () => { V.mail = true; V.mo = null; V.sn = ''; render(); scrollTo(0, 0); }, mlback: () => { V.mail = false; V.mo = null; render(); }, mlprev: v => { Object.assign(V, { mail: false, mo: null, sn: v, sf: '', sto: V.md, so: true }); render(); scrollTo(0, 0); },
+  mlsave: () => { const c = V.mo; c.sub = norm($('#mlsub').value); c.msg = $('#mlmsg').value.trim(); if (!c.sub || !c.msg) return toast('Enter a subject and a message.', 1); setCfg('mail', { on: c.on ? 1 : 0, owe: c.owe ? 1 : 0, off: c.off, sub: c.sub, msg: c.msg }); V.mo = null; render(); toast(mailer.linked() ? 'Saved.' : 'Saved. Nothing is sent until Outlook is linked.'); },
+  mlsend: () => { if (!mailer.linked()) toast('Link the Outlook account first. Nothing was sent.', 1); },
   pprint: (v, b) => run(() => pagePDF(), b), pxl: (v, b) => run(() => pageXLSX(), b), phback: () => { V.pp = null; render(); },
   phopen: (v, el) => { V.pp = { p: v, f: el.dataset.q || 'all' }; render(); scrollTo(0, 0); },
   phper: v => { const y = +today().slice(0, 4), m = +today().slice(5, 7), R = { m: [new Date(y, m - 1, 1), new Date(y, m, 0)], l: [new Date(y, m - 2, 1), new Date(y, m - 1, 0)], y: [new Date(y, 0, 1), new Date(y, 11, 31)] }[v]; [V.pf, V.pt] = R ? R.map(iso) : ['', '']; render(); },
@@ -458,7 +496,7 @@ document.addEventListener('pick', e => {
 });
 document.addEventListener('input', e => {
   const i = e.target.id, v = e.target.value, d = e.target.dataset;
-  if (i === 'auq') { V.auq = v; V.apg = 0; render(); } else if (i === 'txq') { V.q = v; V.pg = 0; render(); } else if (i === 'cse') { V.cs = v; V.csn = null; render(); } else if (i === 'cq') { V.cq = v; V.cpg = 0; render(); } else if (i === 'bco') calc(); else if (i === 'bdc') { E.dcMan = true; setDisc(num(P(v)), 1); calc(); } else if (i === 'pdc') { const t = r2(PAY.reduce((s, b) => s + out(b), 0)); PAY.man = true; $('#pa').value = Math.max(0, r2(t - num(P(v)))).toFixed(2); }
+  if (i === 'auq') { V.auq = v; V.apg = 0; render(); } else if (i === 'txq') { V.q = v; V.pg = 0; render(); } else if (i === 'cse') { V.cs = v; V.csn = null; render(); } else if (i === 'agq') { V.agq = v; render(); } else if (i === 'mlsub') { V.mo.sub = v; } else if (i === 'mlmsg') { V.mo.msg = v; } else if (i === 'cq') { V.cq = v; V.cpg = 0; render(); } else if (i === 'bco') calc(); else if (i === 'bdc') { E.dcMan = true; setDisc(num(P(v)), 1); calc(); } else if (i === 'pdc') { const t = r2(PAY.reduce((s, b) => s + out(b), 0)); PAY.man = true; $('#pa').value = Math.max(0, r2(t - num(P(v)))).toFixed(2); }
   else if (d.rate) { E.r[d.rate] = P(v); calc(); } else if (d.rr) { E.rest[d.rr].q = 1; E.rest[d.rr].r = P(v); calc(); } else if (d.rn) { const n = norm(v); n ? E.rest[d.rn].n = n : delete E.rest[d.rn].n; calc(); }
 });
 document.addEventListener('change', async e => {
@@ -467,7 +505,7 @@ document.addEventListener('change', async e => {
   else if (i === 'asg' && v) { const l = [...V.sel].map(x => S.b[x]).filter(b => b && b.py !== v).map(b => ({ ...b, py: v })), bad = l.flatMap(x => clashOf(x, l).map(o => [x, o])); if (bad.length) { render(); return clashPop(bad); } if (l.length) put('b', l); V.sel.clear(); render(); toast(`${v} assigned to ${l.length} ${l.length === 1 ? 'session' : 'sessions'}.`); }
   else if (t.dataset.role) { const u = userBy(t.dataset.role); if (isFull() && u.id !== U.id) putUser(u.id, { role: v }, 'User rights changed'); render(); } else if (i === 'auu' || i === 'aut' || i === 'auf' || i === 'auz') { V[i] = v; V.apg = 0; render(); }
   else if (i === 'txf') { V.from = v; V.pg = 0; render(); } else if (i === 'txt') { V.to = v; V.pg = 0; render(); } else if (i === 'txm') { V.mth = v; V.pg = 0; render(); } else if (i === 'txs') { V.st = v; V.pg = 0; render(); }
-  else if (i === 'phf') { V.pf = v; render(); } else if (i === 'phz') { V.pt = v; render(); } else if (i === 'cald' && v) { V.d = v; render(); } else if (i === 'calph') { V.ph = v; render(); }
+  else if (i === 'agd') { V.ad = v || today(); render(); } else if (i === 'mlon') { V.mo.on = t.checked ? 1 : 0; render(); } else if (i === 'mlowe') { V.mo.owe = +v; render(); } else if (i === 'mlsub' || i === 'mlmsg') render(); else if (i === 'mld' && v) { V.md = iso(new Date(+v.slice(0, 4), +v.slice(5, 7), 0)); render(); } else if ('ml' in d) { V.mo.off = t.checked ? V.mo.off.filter(x => x !== d.ml) : [...V.mo.off, d.ml]; render(); } else if (i === 'phf') { V.pf = v; render(); } else if (i === 'phz') { V.pt = v; render(); } else if (i === 'cald' && v) { V.d = v; render(); } else if (i === 'calph') { V.ph = v; render(); }
   else if (i === 'sf') { V.sf = v; render(); } else if (i === 'sto') { V.sto = v || today(); render(); } else if (i === 'sdt') { V.sdt = t.checked; } else if (i === 'so') { V.so = t.checked; render(); }
   else if (i === 'bd' && v) { E.d = v; if (E.isNew) E.id = newId(v); drawSvc(1); } else if (i === 'bt') { E.t = v; drawSvc(1); } else if (i === 'be') { E.e = v; E.manE = !!v; calc(); } else if (i === 'brt') { E.rt = v; drawSvc(1); } else if (i === 'bpy') { E.py = v; calc(); } else if (i === 'bm') { calc(); } else if (i === 'kad') { $('#kt').disabled = $('#ke').disabled = t.checked; } else if (i === 'kd') { if ($('#kd2').value < v) $('#kd2').value = v; } else if (d.rc) { E.rest[d.rc].c = v; calc(); }
   else if (d.dsel) { t.checked ? D.ids.add(d.dsel) : D.ids.delete(d.dsel); render(); } else if (t.name === 'dvt') { D.vt = v; render(); } else if (i === 'dfrom' || i === 'dto') { D[i.slice(1)] = v; D.ids = new Set(pool().map(b => b.id)); render(); } else if (i === 'dd' && v) { D.d = v; render(); } else if (/^d[di]l\d$/.test(i)) { D[i.slice(1, 3)][+i[3]] = v; render(); } else if (i === 'dpm') { D.pm = v; D.pdc = null; render(); } else if (i === 'dpdc') { D.pdc = num(P(v)); render(); } else if (i === 'dprd') { D.prd = v; render(); } else if (i === 'dvn') { D.vn = norm(v); render(); } else if (i === 'dfee') { D.fee = v; render(); }
