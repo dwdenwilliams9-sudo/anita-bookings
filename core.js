@@ -242,6 +242,12 @@ async function unseal(box, key) {
 /* The records have one random key. Each person's record holds that key locked under their own access code; no code is stored. */
 async function wrap(code, raw) { const s = rnd(16), i = rnd(12), k = await deriveKey(code, s); return { s: b64(s), i: b64(i), w: b64(new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: i }, k, raw))) }; }
 async function unwrap(code, o) { const k = await deriveKey(code, unb64(o.s)); return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(o.i) }, k, unb64(o.w))); }
+/* A typed code may have Caps Lock on, a capital first letter or a stray space: try those before refusing it. */
+async function unwrapTyped(c, o) {
+  const t = c.trim(), swap = x => [...x].map(h => h === h.toUpperCase() ? h.toLowerCase() : h.toUpperCase()).join(''); let err;
+  for (const v of new Set([c, t, t + ' ', swap(t), swap(t.slice(0, 1)) + t.slice(1)])) try { return await unwrap(v, o); } catch (e) { err = e; }
+  throw err;
+}
 const setupCode = () => { const A = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', c = [...rnd(12)].map(x => A[x % 31]).join(''); return c.slice(0, 4) + '-' + c.slice(4, 8) + '-' + c.slice(8); };
 const cleanSetup = s => String(s).toUpperCase().replace(/[^A-Z0-9]/g, '');
 const idb = (mode, f) => new Promise((ok, no) => {
