@@ -354,7 +354,7 @@ document.addEventListener('change', async e => {
   else if (i === 'fxl' && t.files[0]) run(async () => { toast('Reading workbook…'); const R = await readWorkbook(await t.files[0].arrayBuffer()); applyImport(R); V.imp = { b: R.b, c: R.c, skipped: R.skipped }; render(); toast('Workbook loaded.'); }); else if (i === 'fbk' && t.files[0]) run(async () => { const n = takeAll(JSON.parse(await t.files[0].text())); render(); toast(n + ' records added or updated.'); });
 });
 let rq; onChange = () => { clearTimeout(rq); rq = setTimeout(() => { if (!$('#app').hidden && !['rate', 'data'].includes(V.tab) && !$('#dlg').open && !(V.tab === 'inv' && V.draft) && !(document.activeElement.dataset && 'combo' in document.activeElement.dataset)) render(); }, 60); };
-const open = () => { $('#gate').hidden = true; $('#app').hidden = false; V.tab = isAdmin() && !clients().length ? 'data' : 'cal'; V.sel.clear(); V.draft = null; render(); syncLabel(); };
+const open = () => { $('#gate').hidden = true; $('#gate').innerHTML = ''; $('#app').hidden = false; V.tab = isAdmin() && !clients().length ? 'data' : 'cal'; V.sel.clear(); V.draft = null; render(); syncLabel(); };
 
 /* ---------- double bookings ---------- */
 function clashPop(bad) {
@@ -382,7 +382,7 @@ async function giveCode(id) {
 }
 function meDlg() { dlg(esc(U.n), `<p>Signed in as <b>${esc(U.n)}</b>, ${ROLE[U.role].toLowerCase()}. Everything you book or change is recorded under your name, so log out when someone else uses this device.</p>`, '<button class="pri" data-a="lock">Log out</button><button data-a="mecode">Change my access code</button>'); }
 const codeForm = (b, t) => `<label>${t} <input id="nc1" type="password" minlength="8" autocomplete="new-password"></label><label>Repeat it <input id="nc2" type="password" autocomplete="new-password"></label>`;
-function newCode() { const a = $('#nc1').value, b = $('#nc2').value; if (a.length < 8) throw Error('Use at least 8 characters.'); if (a !== b) throw Error('The two codes are not the same.'); return a; }
+function newCode() { const box = $('#gate').hidden ? $('#dlg') : $('#gate'), a = $('#nc1', box).value, b = $('#nc2', box).value; if (a.length < 8) throw Error('Use at least 8 characters.'); if (a !== b) throw Error('The two codes are not the same.'); return a; }
 async function changeCode() {
   if (!$('#oc')) return dlg('Change my access code', `<label>Current access code <input id="oc" type="password" autocomplete="current-password"></label>${codeForm(0, 'New access code, at least 8 characters')}`, '<button class="pri" data-a="mecode">Save new code</button>');
   try { await unwrap($('#oc').value, userBy(U.id).k); } catch { throw Error('The current access code is wrong.'); }
