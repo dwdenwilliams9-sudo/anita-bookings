@@ -16,7 +16,8 @@ async function readWorkbook(buf) {
     const c = names[k], add = Object.entries(o).filter(([f, v]) => f !== 'a' && f !== 'org' && v && !c[f]);           // known client: fill in only what is still blank
     if (add.length) { const n = R.c.includes(c) ? c : R.up[c.id] = { ...c }; add.forEach(([f, v]) => n[f] = v); names[k] = n; }
     return names[k]; };
-  const cl = sh('List of Clients'); if (cl) {
+  const ours = []; ds.getRow(1).eachCell(c => ours.push(key(cellV(c)))); const isOurs = ours.includes('booking id');          // a download of this app: only DATA counts, the other sheets are extracts
+  const cl = isOurs ? null : sh('List of Clients'); if (cl) {
     const ch = {}; cl.getRow(1).eachCell((c, n) => ch[key(cellV(c))] = n); const ca = (r, h) => ch[key(h)] ? txt(cellV(r.getCell(ch[key(h)]))) : '';
     cl.eachRow((r, n) => n > 1 && addC(txt(cellV(r.getCell(1))), { gn: ca(r, 'GROUP CLIENT NUMBER'), g: ca(r, 'GROUP CLIENT DESCRIPTION'), no: ca(r, 'CLIENT NUMBER'), ct: ca(r, 'CLIENT TYPE'), rt: ca(r, 'RATE TYPE'), vn: ca(r, 'CLIENT VAT NUMBER'), em: ca(r, 'EMAIL'), ph: ca(r, 'PHONE'), ma: ca(r, 'MEDICAL AID'), mp: ca(r, 'MEDICAL AID PLAN'), mn: ca(r, 'MEDICAL AID NUMBER') }));
   }
@@ -25,16 +26,20 @@ async function readWorkbook(buf) {
   if (!head['date of session'] || !head['client description']) throw Error('The DATA (Corrected) headings are not as expected.');
   const seen = {};
   ds.eachRow((r, n) => {
-    if (n === 1) return; const d = xD(at(r, 'DATE OF SESSION')), name = txt(at(r, 'CLIENT DESCRIPTION')); if (!d || !name) return;
-    R.total++;
-    const own = txt(at(r, 'BOOKING ID')), l = COLS.map(c => [c[0], num(at(r, c[1]))]).filter(x => x[1]).map(([c, a]) => ({ c, q: 1, r: a }));
+    if (n === 1) return; const d = xD(at(r, 'DATE OF SESSION')), name = txt(at(r, 'CLIENT DESCRIPTION')); if (!name || (!d && !/no session/i.test(txt(at(r, 'RECORD TYPE'))))) return;
+    const A3 = [1, 2, 3].map(i => txt(at(r, 'CLIENT ADDRESS ' + i))), info = { ct: d ? '' : txt(at(r, 'CLIENT TYPE')), rt: txt(at(r, 'CLIENT RATE TYPE')), vt: /zero/i.test(txt(at(r, 'CLIENT USUAL VAT'))) ? 'Z' : '' };
+    if (d) R.total++;
+    const own = txt(at(r, 'BOOKING ID')), l = COLS.map(c => [c[0], num(at(r, c[1]))]).filter(x => x[1]).map(([c, a]) => ({ c, q: 1, r: a })), lines = /^workbook$/i.test(txt(at(r, 'BOOKED BY'))) ? l : readSvc(txt(at(r, 'SERVICES, SESSIONS AND RATES')), l);
     const sig = [d, key(name), ...l.map(x => x.c + x.r), num(at(r, 'Combo Amount')), num(at(r, 'Total to Pay'))].join('|'); seen[sig] = (seen[sig] || 0) + 1;
     const id = own || d.slice(0, 7).replace('-', '') + '-' + hash(sig + '|' + seen[sig]);
-    const c = addC(name, { gn: txt(at(r, 'GROUP CLIENT NUMBER')), g: txt(at(r, 'GROUP CLIENT DESCRIPTION')), no: txt(at(r, 'CLIENT NUMBER')), vn: txt(at(r, 'CLIENT VAT NUMBER')), em: txt(at(r, 'EMAIL')), ph: txt(at(r, 'PHONE')), ma: txt(at(r, 'MEDICAL AID')), mp: txt(at(r, 'MEDICAL AID PLAN')), mn: txt(at(r, 'MEDICAL AID NUMBER')) });
+    const c = addC(name, { gn: txt(at(r, 'GROUP CLIENT NUMBER')), g: txt(at(r, 'GROUP CLIENT DESCRIPTION')), no: txt(at(r, 'CLIENT NUMBER')), vn: txt(at(r, 'CLIENT VAT NUMBER')), em: txt(at(r, 'EMAIL')), ph: txt(at(r, 'PHONE')), ma: txt(at(r, 'MEDICAL AID')), mp: txt(at(r, 'MEDICAL AID PLAN')), mn: txt(at(r, 'MEDICAL AID NUMBER')) , ...info });
+    if (c && A3.some(Boolean) && !(c.a || []).some(Boolean)) { const n = R.c.includes(c) ? c : R.up[c.id] = { ...c }; n.a = A3; names[fold(name)] = n; }
+    if (!d) return;
     if (S.b[id]) { R.skipped++; return; }
     const rawPay = at(r, 'Total to Pay'), pay = typeof rawPay === 'number' ? rawPay : null, pd = num(at(r, 'Paid')), ca = at(r, 'Combo Amount'), tv = num(at(r, 'Total')), o = num(at(r, 'Total Outstanding'));
     const meth = ['Card', 'EFT', 'Cash', 'Vital'].find(m => norm(at(r, m))) || (norm(at(r, 'PAID BY MEDICAL AID')) ? 'Medical Aid' : ''), t = txt(at(r, 'START TIME')), e = txt(at(r, 'END TIME'));
-    const b = { id, d, t: /^\d\d:\d\d$/.test(t) ? t : '', e: /^\d\d:\d\d$/.test(e) ? e : '', py: txt(at(r, 'PHYSIO')), cl: c.n, ct: txt(at(r, 'CLIENT TYPE')), rt: txt(at(r, 'RATE TYPE')), l, co: num(ca) || null, cc: txt(at(r, 'Combo Comment')) || (typeof ca === 'string' ? norm(ca) : ''), pay, pd, m: meth, rd: xD(at(r, 'Date of Receipt')), rn: txt(at(r, 'Receipt Number')).replace(/^`$/, ''), inv: txt(at(r, 'Invoice Number')), st: key(at(r, 'STATUS')) === 'cancelled' ? 'x' : '', h: 1, xo: 0, row: n, by: txt(at(r, 'BOOKED BY')).replace(/^Workbook$/, ''), at: unwall(at(r, 'BOOKED ON')), mb: txt(at(r, 'LAST CHANGED BY')), ma: unwall(at(r, 'LAST CHANGED ON')) };
+    const b = { id, d, t: /^\d\d:\d\d$/.test(t) ? t : '', e: /^\d\d:\d\d$/.test(e) ? e : '', py: txt(at(r, 'PHYSIO')), cl: c.n, ct: txt(at(r, 'CLIENT TYPE')), rt: txt(at(r, 'RATE TYPE')), l: lines, co: num(ca) || null, cc: txt(at(r, 'Combo Comment')) || (typeof ca === 'string' ? norm(ca) : ''), pay, pd, m: meth, rd: xD(at(r, 'Date of Receipt')), rn: txt(at(r, 'Receipt Number')).replace(/^`$/, ''), inv: txt(at(r, 'Invoice Number')), st: key(at(r, 'STATUS')) === 'cancelled' ? 'x' : '', h: 1, xo: 0, row: n, by: txt(at(r, 'BOOKED BY')).replace(/^Workbook$/, ''), at: unwall(at(r, 'BOOKED ON')), mb: txt(at(r, 'LAST CHANGED BY')), ma: unwall(at(r, 'LAST CHANGED ON')) };
+    if (b.st === 'x' && at(r, 'VALUE BEFORE CANCELLING') != null) b.pay = num(at(r, 'VALUE BEFORE CANCELLING')); if (/fee/i.test(txt(at(r, 'RECORD TYPE')))) b.f = 1;
     if (b.st !== 'x') { b.xo = r2(o - (num(pay) - pd)); if (Math.abs(b.xo) < .005) b.xo = 0; }
     if (Math.abs(tv - lineSum(b)) > .005) b.tv = tv;
     R.b.push(b);
@@ -78,55 +83,97 @@ function bigSheet(ws, last) {
 }
 const wall = ms => { if (!ms) return null; const d = new Date(ms); return new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes())); };
 const unwall = v => v instanceof Date ? new Date(v.getUTCFullYear(), v.getUTCMonth(), v.getUTCDate(), v.getUTCHours(), v.getUTCMinutes()).getTime() : 0;
+/* ---------- the Excel database ----------
+   DATA (Corrected) holds everything, one row per session. The other sheets only read from it and are locked. */
+const svcText = b => b.l.map(l => `${COL[l.c][1].trim()}${l.n ? ' (' + l.n + ')' : ''}: ${l.q} x ${(+l.r).toFixed(2)}`).join('; ');
+function readSvc(s, amounts) {                                // back to service lines, but only while it still agrees with the amount columns
+  const L = String(s || '').split(';').map(x => /^\s*(.+?)(?: \((.+)\))?: (\d+) x ([\d.]+)\s*$/.exec(x)).filter(Boolean).map(m => { const c = COLS.find(k => k[1].trim() === m[1]); return c && { c: c[0], q: +m[3], r: +m[4], ...(m[2] ? { n: m[2] } : {}) }; }).filter(Boolean);
+  const sum = l => JSON.stringify(COLS.map(([c]) => r2(l.filter(x => x.c === c).reduce((t, x) => t + x.q * x.r, 0))));
+  if (!L.length || sum(L) !== sum(amounts)) return amounts;
+  return L.map(l => { const v = !l.n && services().find(x => x.c === l.c && x.r === l.r); return v ? { s: v.id, ...l } : l; });
+}
+/* VAT of an issued invoice, shared over its sessions so that the rows add up to the invoice to the cent. */
+function vatRows() {
+  const m = {}; live('i').forEach(v => {
+    if (v.st === 'x') return; const T = invTotals(v), bs = invBooks(v); let left = T.vat;
+    bs.forEach((b, i) => { const a = i === bs.length - 1 ? r2(left) : v.vt === 'S' ? r2(num(b.pay) * v.vr / (100 + v.vr)) : 0; left -= a; m[b.id] = { vat: a, ex: r2(num(b.pay) - a) }; });
+  }); return m;
+}
+const colL = n => { let s = ''; while (n > 0) { s = String.fromCharCode(65 + (n - 1) % 26) + s; n = Math.floor((n - 1) / 26); } return s; };
+const utc = s => s ? new Date(s + 'T00:00:00Z') : null;
 async function exportWorkbook(list, label, whole) {
   await lib('exceljs.min.js');
   const wb = new ExcelJS.Workbook(); wb.creator = 'Anita van der Lingen Physiotherapy'; wb.calcProperties = { fullCalcOnLoad: true };
   const ws = wb.addWorksheet('DATA (Corrected)', { views: [{ state: 'frozen', ySplit: 1, zoomScale: 80 }] });
-  const H = ['DATE OF SESSION', 'GROUP CLIENT NUMBER', 'GROUP CLIENT DESCRIPTION', 'CLIENT NUMBER', 'CLIENT TYPE', 'RATE TYPE', 'CLIENT DESCRIPTION', 'CLIENT VAT NUMBER', 'EMAIL', 'PHONE', ...COLS.map(c => c[1]), 'Total', 'Combo Amount', 'Combo Comment', 'Total to Pay', 'Invoice Number', 'Paid', 'Total Outstanding', 'Card', 'EFT', 'Cash', 'Vital', 'Date of Receipt', 'Receipt Number', 'START TIME', 'END TIME', 'PHYSIO', 'STATUS', 'BOOKING ID', 'BOOKED BY', 'BOOKED ON', 'LAST CHANGED BY', 'LAST CHANGED ON', 'MEDICAL AID', 'MEDICAL AID PLAN', 'MEDICAL AID NUMBER', 'PAID BY MEDICAL AID'];
-  const W = [12, 12, 18, 12, 11, 16, 24, 14, 22, 14, 12, 12, 15, 15, 16, 10, 9, 9, 9, 9, 9, 11, 10, 14, 11, 15, 11, 12, 6, 6, 6, 6, 12, 16, 8, 8, 12, 11, 20, 13, 17, 13, 17, 20, 18, 18, 12];
-  ws.columns = W.map(width => ({ width }));
-  const h = ws.addRow(H); h.height = 58; h.eachCell(c => { c.font = { name: 'Aptos Narrow', size: 11, bold: true }; c.fill = fill('FF83CAEB'); c.border = boxB; c.alignment = { wrapText: true, vertical: 'middle', horizontal: 'center' }; });
-  const M = {}; live('c').forEach(c => M[key(c.n)] = c);
+  const M = {}, hist = {}, off = {}, VT = vatRows(); live('c').forEach(c => M[key(c.n)] = c);
+  live('a').sort((a, b) => a.ts - b.ts).forEach(a => a.ref && (hist[a.ref] = hist[a.ref] || []).push(`${sTime(a.ts)} ${a.by}: ${a.ac}${a.det ? ' - ' + a.det : ''}`));
+  live('i').forEach(v => v.st === 'x' && v.ids.forEach(i => (off[i] = off[i] || []).push(v.no)));
   list = [...list].sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : (a.t || '').localeCompare(b.t || '') || a.cl.localeCompare(b.cl));
-  const utc = s => s ? new Date(s + 'T00:00:00Z') : null;
-  list.forEach((b, i) => {
-    const n = i + 2, c = M[key(b.cl)] || {}, amt = COLS.map(([k]) => { const v = b.l.filter(l => l.c === k).reduce((t, l) => t + l.q * l.r, 0); return v || null; });
-    const x = b.st === 'x', tot = r2(amt.reduce((t, v) => t + (v || 0), 0));
-    const pf = b.pay == null ? null : x ? 0 : b.h ? b.pay : b.co ? { formula: 'W' + n, result: b.pay } : { formula: 'V' + n, result: b.pay };
-    ws.addRow([utc(b.d), c.gn, c.g, c.no, b.ct, b.rt, b.cl, c.vn, c.em, c.ph, ...amt, b.tv != null ? b.tv : { formula: `SUM(K${n}:U${n})`, result: tot }, b.co, b.cc, pf, invNo(b), b.pd || null,
-      { formula: `Y${n}-AA${n}`, result: out(b) }, ...['Card', 'EFT', 'Cash', 'Vital'].map(m => b.m === m ? 'Yes' : null), utc(b.rd), b.rn, b.t, b.e, b.py, x ? 'Cancelled' : 'Booked', b.id, b.by || (b.h ? 'Workbook' : null), wall(b.at), b.mb, wall(b.ma), c.ma, c.mp, c.mn, b.m === 'Medical Aid' ? 'Yes' : null].map(v => v === '' || v === undefined ? null : v));
-  });
-  const N = list.length + 1;
-  [1, 33].forEach(k => ws.getColumn(k).numFmt = 'dd/mm/yyyy'); for (let k = 11; k <= 28; k++) if (k !== 24 && k !== 26) ws.getColumn(k).numFmt = R0;
-  ws.eachRow((r, n) => n > 1 && (r.font = { name: 'Aptos Narrow', size: 11 })); [41, 43].forEach(k => ws.getColumn(k).numFmt = 'dd/mm/yyyy hh:mm'); ws.autoFilter = `A1:AU${N}`; bigSheet(ws, `A1:AU${N}`);
+  const D = 'dd/mm/yyyy', DT = 'dd/mm/yyyy hh:mm', yes = k => ({ b }) => b.m === k ? 'Yes' : null, can = b => b.st === 'x', A = (c, i) => (c.a || [])[i];
+  /* heading, width, number format, value; x = { b: booking, c: client, v: invoice, n: row, L: column letters } */
+  const base = [
+    ['DATE OF SESSION', 12, D, x => utc(x.b.d)], ['GROUP CLIENT NUMBER', 12, 0, x => x.c.gn], ['GROUP CLIENT DESCRIPTION', 18, 0, x => x.c.g], ['CLIENT NUMBER', 12, 0, x => x.c.no], ['CLIENT TYPE', 11, 0, x => x.b.ct], ['RATE TYPE', 16, 0, x => x.b.rt], ['CLIENT DESCRIPTION', 24, 0, x => x.b.cl], ['CLIENT VAT NUMBER', 14, 0, x => x.c.vn], ['EMAIL', 22, 0, x => x.c.em], ['PHONE', 14, 0, x => x.c.ph],
+    ...COLS.map(([k, h]) => [h, Math.max(10, Math.min(16, h.length)), R0, x => x.b.l.filter(l => l.c === k).reduce((t, l) => t + l.q * l.r, 0) || null]),
+    ['Total', 11, R0, x => x.b.tv != null ? x.b.tv : { formula: `SUM(K${x.n}:U${x.n})`, result: lineSum(x.b) }], ['Combo Amount', 10, R0, x => x.b.co], ['Combo Comment', 14, 0, x => x.b.cc],
+    ['Total to Pay', 11, R0, ({ b, n }) => b.pay == null ? null : can(b) ? 0 : b.h ? b.pay : { formula: (b.co ? 'W' : 'V') + n, result: b.pay }], ['Invoice Number', 15, 0, x => invNo(x.b)], ['Paid', 11, R0, x => x.b.pd || null], ['Total Outstanding', 12, R0, ({ b, n }) => can(b) ? 0 : { formula: `Y${n}-AA${n}`, result: out(b) }],
+    ...['Card', 'EFT', 'Cash', 'Vital'].map(m => [m, 6, 0, yes(m)]), ['Date of Receipt', 12, D, x => utc(x.b.rd)], ['Receipt Number', 16, 0, x => x.b.rn]];
+  const more = [
+    ['FFC6E9B8', ['RECORD TYPE', 14, 0, x => x.b.f ? 'Transfer fee' : 'Session'], ['STATUS', 11, 0, x => can(x.b) ? 'Cancelled' : 'Booked'], ['START TIME', 8, 0, x => x.b.t], ['END TIME', 8, 0, x => x.b.e], ['MINUTES', 9, 0, x => x.b.t && x.b.e ? t2m(x.b.e) - t2m(x.b.t) : null], ['PHYSIO', 12, 0, x => x.b.py], ['HOURS', 12, 0, x => x.b.t ? dayKind(x.b.d, x.b.t) === 'after' ? 'After hours' : 'Normal' : null], ['PUBLIC HOLIDAY', 16, 0, x => holiday(x.b.d)],
+      ['SERVICES, SESSIONS AND RATES', 46, 0, x => svcText(x.b)], ['SESSIONS QTY', 10, 0, x => x.b.l.reduce((t, l) => t + l.q, 0) || null], ['VALUE BEFORE CANCELLING', 13, R0, x => can(x.b) ? x.b.pay : null]],
+    ['FFFFE699', ['PAYMENT STATUS', 12, 0, x => STN[status(x.b)]], ['PAID BY', 12, 0, x => x.b.m], ['PAID BY MEDICAL AID', 12, 0, yes('Medical Aid')]],
+    ['FFF7C7AC', ['MEDICAL AID', 20, 0, x => x.c.ma], ['MEDICAL AID PLAN', 18, 0, x => x.c.mp], ['MEDICAL AID NUMBER', 18, 0, x => x.c.mn], ['CLIENT RATE TYPE', 18, 0, x => x.c.rt], ['CLIENT ADDRESS 1', 24, 0, x => A(x.c, 0)], ['CLIENT ADDRESS 2', 24, 0, x => A(x.c, 1)], ['CLIENT ADDRESS 3', 24, 0, x => A(x.c, 2)], ['CLIENT USUAL VAT', 14, 0, x => x.c.n ? x.c.vt === 'Z' ? 'Zero rated' : 'Standard rate' : null]],
+    ['FFD9C9F2', ['INVOICE DATE', 12, D, x => x.v && utc(x.v.d)], ['INVOICED TO', 26, 0, x => x.v && x.v.il.filter(Boolean).join(', ')], ['DELIVERED TO', 26, 0, x => x.v && x.v.dl.filter(Boolean).join(', ')], ['INVOICE VAT NUMBER', 14, 0, x => x.v && x.v.vn], ['VAT APPLIED', 20, 0, x => x.v && vatLabel(x.v)], ['VAT RATE %', 8, 0, x => x.v && (x.v.vt === 'S' ? x.v.vr : 0)], ['AMOUNT EXCL VAT', 12, R0, x => x.v && (VT[x.b.id] || {}).ex], ['VAT AMOUNT', 12, R0, x => x.v && (VT[x.b.id] || {}).vat], ['AMOUNT INCL VAT', 12, R0, x => x.v && num(x.b.pay)], ['CURRENCY', 10, 0, x => x.v && x.v.cur], ['CANCELLED INVOICES', 16, 0, x => (off[x.b.id] || []).join(', ')]],
+    ['FFD9D9D9', ['BOOKED BY', 13, 0, x => x.b.by || (x.b.h ? 'Workbook' : null)], ['BOOKED ON', 17, DT, x => wall(x.b.at)], ['LAST CHANGED BY', 13, 0, x => x.b.mb], ['LAST CHANGED ON', 17, DT, x => wall(x.b.ma)], ['CHANGE HISTORY', 70, 0, x => (hist[x.b.id] || []).join('\n').slice(0, 32000)], ['BOOKING ID', 20, 0, x => x.b.id],
+      ['STATEMENT KEY', 30, 0, ({ b, n, L }) => ({ formula: `IF(${L.STATUS}${n}="Cancelled","",G${n}&"|"&Z${n}&"|"&AH${n}&"|"&${L['PAID BY']}${n})`, result: can(b) ? '' : skey(b) })]]];
+  const skey = b => [b.cl, invNo(b), b.rn, b.m].join('|'), K = [...base.map(c => ['FF83CAEB', c]), ...more.flatMap(([f, ...cs]) => cs.map(c => [f, c]))], L = {}; K.forEach(([, c], i) => L[c[0]] = colL(i + 1));
+  ws.columns = K.map(([, c]) => ({ width: c[1] }));
+  const h = ws.addRow(K.map(([, c]) => c[0])); h.height = 58; h.eachCell((c, i) => { c.font = { name: 'Aptos Narrow', size: 11, bold: true }; c.fill = fill(K[i - 1][0]); c.border = boxB; c.alignment = { wrapText: true, vertical: 'middle', horizontal: 'center' }; });
+  const put1 = x => ws.addRow(K.map(([, c]) => { const v = c[3](x); return v === '' || v === undefined || v === false ? null : v; })).font = { name: 'Aptos Narrow', size: 11 };
+  list.forEach((b, i) => put1({ b, c: M[key(b.cl)] || {}, v: invOf(b), n: i + 2, L }));
+  const seen = new Set(list.map(b => key(b.cl))), idle = whole ? clients().filter(c => !seen.has(key(c.n))) : [];     // clients who have no session yet still belong in DATA
+  const own = new Set(['GROUP CLIENT NUMBER', 'GROUP CLIENT DESCRIPTION', 'CLIENT NUMBER', 'CLIENT VAT NUMBER', 'EMAIL', 'PHONE', 'MEDICAL AID', 'MEDICAL AID PLAN', 'MEDICAL AID NUMBER', 'CLIENT RATE TYPE', 'CLIENT ADDRESS 1', 'CLIENT ADDRESS 2', 'CLIENT ADDRESS 3', 'CLIENT USUAL VAT']);
+  idle.forEach(c => ws.addRow(K.map(([, k]) => k[0] === 'CLIENT DESCRIPTION' ? c.n : k[0] === 'CLIENT TYPE' ? c.ct || null : k[0] === 'RECORD TYPE' ? 'Client, no session yet' : own.has(k[0]) ? k[3]({ c }) || null : null)).font = { name: 'Aptos Narrow', size: 11 });
+  const N = list.length + idle.length + 1, Z = N + 3000, last = colL(K.length);
+  K.forEach(([, c], i) => { if (c[2]) ws.getColumn(i + 1).numFmt = c[2]; }); ws.autoFilter = `A1:${last}${N}`; bigSheet(ws, `A1:${last}${N}`); ws.pageSetup.fitToWidth = 6;
+  const R = h => `'DATA (Corrected)'!$${L[h]}$2:$${L[h]}$${Z}`, sumBy = (h, by, cell, r) => ({ formula: `SUMIFS(${R(h)},${R(by)},${cell})`, result: r }), look = (h, by, cell, r) => ({ formula: `IFERROR(IF(INDEX(${R(h)},MATCH(${cell},${R(by)},0))="","",INDEX(${R(h)},MATCH(${cell},${R(by)},0))),"")`, result: r || '' });
+  const T2P = 'Total to Pay', OUT = 'Total Outstanding', PD = 'Paid';
+  /* An extract: grey tab, locked, filters still work. */
+  const extract = async (w, range) => { headRow(w); bigSheet(w, range); w.properties.tabColor = { argb: 'FF7F7F7F' }; w.headerFooter.oddHeader = '&L&8Extract of DATA (Corrected). Do not capture information here.'; await w.protect('', { selectLockedCells: true, selectUnlockedCells: true, autoFilter: true, sort: true, formatColumns: true }); };
+  const sheet = (n, heads, widths) => { const w = wb.addWorksheet(n, { views: [{ state: 'frozen', ySplit: 1, zoomScale: 80 }] }); w.columns = widths.map(width => ({ width })); w.addRow(heads); return w; };
 
-  const st = wb.addWorksheet('Statement', { views: [{ state: 'frozen', ySplit: 1, zoomScale: 80 }] });
-  st.columns = [26, 15, 18, 8, 8, 8, 9, 8, 14, 15, 15, 17].map(width => ({ width }));
-  st.addRow(['CLIENT DESCRIPTION', 'Invoice Number', 'Receipt Number', ...METHODS, 'Date of Receipt', 'Sum of Total to Pay', 'Sum of Paid', 'Sum of Total Outstanding']);
-  const G = {}; list.filter(b => b.st !== 'x').forEach(b => { const k = [b.cl, invNo(b), b.rn, b.m, b.rd].join('\u0001'); const g = G[k] = G[k] || { b, p: 0, d: 0, o: 0 }; g.p += num(b.pay); g.d += num(b.pd); g.o += out(b); });
+  const st = sheet('Statement', ['CLIENT DESCRIPTION', 'Invoice Number', 'Receipt Number', ...METHODS, 'Date of Receipt', 'Sum of Total to Pay', 'Sum of Paid', 'Sum of Total Outstanding', 'Paid by'], [26, 15, 18, 8, 8, 8, 9, 8, 14, 15, 15, 17, 13]);
+  const G = {}; list.filter(b => b.st !== 'x').forEach(b => { const g = G[skey(b)] = G[skey(b)] || { b, p: 0, d: 0, o: 0 }; g.p += num(b.pay); g.d += num(b.pd); g.o += out(b); });
   const gs = Object.values(G).sort((a, b) => a.b.cl.localeCompare(b.b.cl) || invNo(a.b).localeCompare(invNo(b.b)));
-  gs.forEach(({ b, p, d, o }) => st.addRow([b.cl, invNo(b) || null, b.rn || null, ...METHODS.map(m => b.m === m ? 'Yes' : null), utc(b.rd), r2(p), r2(d), r2(o)]));
+  gs.forEach(({ b, p, d, o }, i) => { const n = i + 2, k = `$A${n}&"|"&$B${n}&"|"&$C${n}&"|"&$M${n}`; st.addRow([b.cl, invNo(b) || null, b.rn || null, ...METHODS.map(m => ({ formula: `IF($M${n}="${m}","Yes","")`, result: b.m === m ? 'Yes' : '' })), look('Date of Receipt', 'STATEMENT KEY', k, utc(b.rd)), sumBy(T2P, 'STATEMENT KEY', k, r2(p)), sumBy(PD, 'STATEMENT KEY', k, r2(d)), sumBy(OUT, 'STATEMENT KEY', k, r2(o)), b.m || null]); });
   const e = gs.length + 1, sum = (c, f) => ({ formula: `SUM(${c}2:${c}${e})`, result: r2(gs.reduce((t, g) => t + g[f], 0)) });
   st.addRow(['Grand Total', ...Array(8).fill(null), sum('J', 'p'), sum('K', 'd'), sum('L', 'o')]).font = { bold: true };
-  st.getColumn(9).numFmt = 'dd/mm/yyyy'; [10, 11, 12].forEach(k => st.getColumn(k).numFmt = R0); headRow(st); bigSheet(st, `A1:L${e + 1}`);
+  st.addRow(['Difference from DATA (must be zero)', ...Array(8).fill(null), ...[[T2P, 'J'], [PD, 'K'], [OUT, 'L']].map(([f, c]) => ({ formula: `ROUND(${c}${e + 1}-SUMIFS(${R(f)},${R('STATUS')},"<>Cancelled"),2)`, result: 0 }))]).font = { italic: true };
+  st.getColumn(9).numFmt = D; [10, 11, 12].forEach(k => st.getColumn(k).numFmt = R0); await extract(st, `A1:M${e + 2}`);
 
-  const iv = wb.addWorksheet('Invoices', { views: [{ state: 'frozen', ySplit: 1, zoomScale: 80 }] });
-  iv.columns = [18, 12, 28, 16, 22, 14, 13, 14, 12].map(width => ({ width })); iv.addRow(['Invoice Number', 'Date', 'Invoiced to', 'Customer VAT number', 'VAT applied', 'Amount excl VAT', 'VAT', 'Amount incl VAT', 'Status']);
-  live('i').sort((a, b) => a.no < b.no ? -1 : 1).forEach(v => { const t = invTotals(v); iv.addRow([v.no, utc(v.d), v.bt, v.vn, vatLabel(v), t.ex, t.vat, t.inc, v.st === 'x' ? 'Cancelled' : invOut(v) < .005 ? 'Paid' : 'Not paid']); });
-  iv.getColumn(2).numFmt = 'dd/mm/yyyy'; [6, 7, 8].forEach(k => iv.getColumn(k).numFmt = R0); headRow(iv); bigSheet(iv, `A1:I${iv.rowCount}`);
+  const iv = sheet('Invoices', ['Invoice Number', 'Date', 'Invoiced to', 'Customer VAT number', 'VAT applied', 'Amount excl VAT', 'VAT', 'Amount incl VAT', 'Outstanding', 'Status'], [18, 12, 30, 16, 22, 14, 13, 14, 14, 24]);
+  const nos = {}; live('i').forEach(v => (whole || list.some(b => v.ids.includes(b.id))) && (nos[v.no] = v)); list.forEach(b => { const n = invNo(b); if (n && !nos[n]) nos[n] = null; });
+  Object.entries(nos).sort((a, b) => vNum(a[0]) - vNum(b[0]) || (a[0] < b[0] ? -1 : 1)).forEach(([no, v]) => {
+    if (v && v.st === 'x') { const t = invTotals(v); return iv.addRow([no, utc(v.d), v.bt, v.vn || null, vatLabel(v), 0, 0, 0, 0, `Cancelled (was R${t.inc.toFixed(2)})`]); }
+    const n = iv.rowCount + 1, k = `$A${n}`, t = v ? invTotals(v) : null, bs = list.filter(b => invNo(b) === no), o = r2(bs.reduce((s, b) => s + out(b), 0)), p = r2(bs.reduce((s, b) => s + due(b), 0)), I = 'Invoice Number';
+    iv.addRow([no, look('INVOICE DATE', I, k, v && utc(v.d)), v ? look('INVOICED TO', I, k, v.il.filter(Boolean).join(', ')) : look('CLIENT DESCRIPTION', I, k, bs[0].cl), look('INVOICE VAT NUMBER', I, k, v && v.vn), v ? look('VAT APPLIED', I, k, vatLabel(v)) : 'Original workbook', ...(v ? [sumBy('AMOUNT EXCL VAT', I, k, t.ex), sumBy('VAT AMOUNT', I, k, t.vat)] : [null, null]), sumBy(T2P, I, k, p), sumBy(OUT, I, k, o), { formula: `IF(ABS(I${n})<0.005,"Paid",IF(I${n}<0,"Overpaid","Not paid"))`, result: Math.abs(o) < .005 ? 'Paid' : o < 0 ? 'Overpaid' : 'Not paid' }]);
+  });
+  iv.getColumn(2).numFmt = D; [6, 7, 8, 9].forEach(k => iv.getColumn(k).numFmt = R0); await extract(iv, `A1:J${iv.rowCount}`);
 
-  const au = wb.addWorksheet('Audit Trail', { views: [{ state: 'frozen', ySplit: 1, zoomScale: 80 }] }); au.columns = [17, 13, 24, 26, 13, 9, 13, 70, 20].map(width => ({ width }));
-  au.addRow(['DATE AND TIME', 'USER', 'ACTION', 'CLIENT', 'SESSION DATE', 'START', 'PHYSIO', 'DETAILS', 'BOOKING ID']); const ids = whole ? null : new Set(list.map(b => b.id));
+  const CF = [['GROUP CLIENT NUMBER', 'gn', 14], ['GROUP CLIENT DESCRIPTION', 'g', 24], ['CLIENT NUMBER', 'no', 14], ['CLIENT RATE TYPE', 'rt', 22], ['CLIENT VAT NUMBER', 'vn', 16], ['EMAIL', 'em', 26], ['PHONE', 'ph', 16], ['MEDICAL AID', 'ma', 20], ['MEDICAL AID PLAN', 'mp', 18], ['MEDICAL AID NUMBER', 'mn', 18], ['CLIENT ADDRESS 1', 0, 24], ['CLIENT ADDRESS 2', 1, 24], ['CLIENT ADDRESS 3', 2, 24]];
+  const cs = sheet('List of Clients', ['Name and Surname', ...CF.map(f => f[0]), 'Sessions', T2P, PD, OUT], [28, ...CF.map(f => f[2]), 10, 14, 14, 14]), B = {};
+  list.forEach(b => { const o = B[key(b.cl)] = B[key(b.cl)] || { n: 0, p: 0, d: 0, o: 0 }; if (!b.f && !can(b)) o.n++; o.p += due(b); o.d += num(b.pd); o.o += out(b); });
+  clients().filter(c => whole || seen.has(key(c.n))).forEach((c, i) => { const k = `$A${i + 2}`, o = B[key(c.n)] || { n: 0, p: 0, d: 0, o: 0 }, by = 'CLIENT DESCRIPTION'; cs.addRow([c.n, ...CF.map(([h, f]) => look(h, by, k, typeof f === 'number' ? A(c, f) : c[f])), { formula: `COUNTIFS(${R(by)},${k},${R('RECORD TYPE')},"Session",${R('STATUS')},"Booked")`, result: o.n }, sumBy(T2P, by, k, r2(o.p)), sumBy(PD, by, k, r2(o.d)), sumBy(OUT, by, k, r2(o.o))]); });
+  const cc = CF.length + 3; [0, 1, 2].forEach(j => cs.getColumn(cc + j).numFmt = R0); await extract(cs, `A1:${colL(cc + 2)}${cs.rowCount}`);
+
+  const ps = sheet('List Of Physio', ['Physio', 'Sessions', T2P], [20, 12, 16]); [...new Set([...physios(), ...list.map(b => b.py).filter(Boolean)])].forEach((p, i) => { const k = `$A${i + 2}`, l = list.filter(b => b.py === p && !can(b)); ps.addRow([p, { formula: `COUNTIFS(${R('PHYSIO')},${k},${R('STATUS')},"Booked")`, result: l.length }, sumBy(T2P, 'PHYSIO', k, r2(l.reduce((t, b) => t + due(b), 0)))]); });
+  ps.getColumn(3).numFmt = R0; await extract(ps, `A1:C${ps.rowCount}`);
+  const ss = sheet('List of Services', ['Type of Service', 'Frequency', 'Category', 'Rate Incl VAT Per Session', 'Duration', 'Session QTY', 'Apply to'], [44, 22, 24, 14, 10, 24, 60]);
+  services().forEach(s => ss.addRow([s.n, s.f, s.cat || null, s.r, s.d + 'min', s.q, s.ap])); ss.getColumn(4).numFmt = R0; await extract(ss, `A1:G${ss.rowCount}`); ss.headerFooter.oddHeader = '&L&8Price list from the app. Change it in the app under Rates and setup.';
+  const au = sheet('Audit Trail', ['DATE AND TIME', 'USER', 'ACTION', 'CLIENT', 'SESSION DATE', 'START', 'PHYSIO', 'DETAILS', 'BOOKING ID'], [17, 13, 24, 26, 13, 9, 13, 70, 20]), ids = whole ? null : new Set(list.map(b => b.id));
   live('a').filter(a => !ids || ids.has(a.ref)).sort((a, b) => b.ts - a.ts).forEach(a => au.addRow([wall(a.ts), a.by, a.ac, a.cl, utc(a.d), a.t, a.py, a.det, a.ref].map(v => v || null)));
-  au.getColumn(1).numFmt = 'dd/mm/yyyy hh:mm'; au.getColumn(5).numFmt = 'dd/mm/yyyy'; au.getColumn(8).alignment = { wrapText: true, vertical: 'top' }; headRow(au); au.autoFilter = `A1:I${au.rowCount}`; bigSheet(au, `A1:I${au.rowCount}`);
-
-  const cs = wb.addWorksheet('List of Clients'); cs.columns = [28, 14, 24, 14, 12, 22, 16, 26, 16, 20, 18, 18, 40].map(width => ({ width }));
-  cs.addRow(['Name and Surname', 'GROUP CLIENT NUMBER', 'GROUP CLIENT DESCRIPTION', 'CLIENT NUMBER', 'CLIENT TYPE', 'RATE TYPE', 'CLIENT VAT NUMBER', 'EMAIL', 'PHONE', 'MEDICAL AID', 'MEDICAL AID PLAN', 'MEDICAL AID NUMBER', 'ADDRESS']);
-  clients().forEach(c => cs.addRow([c.n, c.gn, c.g, c.no, c.ct, c.rt, c.vn, c.em, c.ph, c.ma, c.mp, c.mn, (c.a || []).filter(Boolean).join(', ')].map(v => v || null))); headRow(cs); bigSheet(cs, `A1:M${cs.rowCount}`);
-  const ss = wb.addWorksheet('List of Services'); ss.columns = [44, 22, 24, 14, 10, 24, 60].map(width => ({ width })); ss.addRow(['Type of Service', 'Frequency', 'Category', 'Rate Incl VAT Per Session', 'Duration', 'Session QTY', 'Apply to']);
-  services().forEach(s => ss.addRow([s.n, s.f, s.cat || null, s.r, s.d + 'min', s.q, s.ap])); ss.getColumn(4).numFmt = R0; headRow(ss); bigSheet(ss, `A1:G${ss.rowCount}`);
-  const ps = wb.addWorksheet('List Of Physio'); ps.columns = [{ width: 20 }]; ps.addRow(['Physio']); physios().forEach(p => ps.addRow([p])); headRow(ps); bigSheet(ps, `A1:A${ps.rowCount}`);
-  await saveFile(`Anita Bookings ${label} ${today()}.xlsx`, await wb.xlsx.writeBuffer(), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  au.getColumn(1).numFmt = DT; au.getColumn(5).numFmt = D; au.getColumn(8).alignment = { wrapText: true, vertical: 'top' }; au.autoFilter = `A1:I${au.rowCount}`; await extract(au, `A1:I${au.rowCount}`); au.headerFooter.oddHeader = '&L&8Log written by the app. Do not capture information here.';
+  wb.views = [{ activeTab: 0 }];
+  await saveFile(`Anita Bookings ${label} ${today()}.xlsx`, await wb.xlsx.writeBuffer(), XL);
 }
 function headRow(ws) { const r = ws.getRow(1); r.height = 32; r.eachCell(c => { c.font = { bold: true }; c.fill = fill('FF83CAEB'); c.border = boxB; c.alignment = { wrapText: true, vertical: 'middle' }; }); }
 
