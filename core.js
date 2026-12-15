@@ -127,7 +127,7 @@ function auditOf(k, o, r, act) {
     return A(num(o.pd) !== num(r.pd) ? (num(r.pd) > num(o.pd) ? 'Marked as paid' : 'Marked as not paid') : (o.inv || '') !== (r.inv || '') ? (r.inv ? 'Invoiced' : 'Removed from invoice') : 'Booking changed', ch.join('; '), at);
   }
   if (k === 'c') return A(r.x ? 'Client deleted' : o ? 'Client changed' : 'Client added', o && !r.x ? Object.entries({ n: 'name', no: 'client number', ph: 'phone', em: 'email', vn: 'VAT number', ct: 'client type', rt: 'rate type', g: 'group', gn: 'group number', vt: 'VAT treatment', ma: 'medical aid', mp: 'medical aid plan', mn: 'medical aid number', a: 'address' }).filter(([f]) => String(o[f] || '').replace(/,/g, '') !== String(r[f] || '').replace(/,/g, '')).map(([f, n]) => f === 'n' ? `name ${o.n} to ${r.n}` : n).join(', ') : '', { cl: r.n });
-  if (k === 'i') return A(r.st === 'x' ? 'Invoice cancelled' : 'Invoice issued', `${r.no}, ${money(invTotals(r).inc)} incl. VAT, ${vatLabel(r)}`, { cl: r.bt, d: r.d });
+  if (k === 'i') return A(r.st === 'x' ? 'Invoice cancelled' : o ? 'Invoice discount updated' : 'Invoice issued', `${r.no}, ${o && r.st !== 'x' ? `settlement discount ${money(r2(Object.values(r.dcs || {}).reduce((t, x) => t + x, 0)))}, now ` : ''}${money(invTotals(r).inc)} incl. VAT, ${vatLabel(r)}`, { cl: r.bt, d: r.d });
   if (r.id.startsWith('k-')) return A(r.x ? 'Blocked time removed' : o ? 'Blocked time changed' : 'Time blocked', blkText(r.v), { d: r.v.d, t: r.v.ad ? '' : r.v.t, py: r.v.py || 'All physios' });
   return A(act || { services: 'Rates changed', physios: 'Physio list changed', vat: 'VAT rate changed', hols: 'Extra holidays changed', invFrom: 'Invoice numbering changed', letter: 'Letterhead changed' }[r.id] || 'Setup changed', act && r.v ? r.v.n || '' : '');
 }

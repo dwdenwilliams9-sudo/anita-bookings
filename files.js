@@ -188,12 +188,21 @@ const onInv = (v, b) => r2(num(b.pay) - num((v.dcs || {})[b.id]));              
 const invBooks = v => bookings().filter(b => v.ids.includes(b.id));
 const invOut = v => v.st === 'x' ? 0 : r2(invBooks(v).reduce((t, b) => t + out(b), 0));
 const letter = () => cfg('letter', { left: ['Anita van der Lingen Physiotherapy', '', ''], right: ['', '', '', '', ''], bank: ['', '', '', ''], foot: ['', '', ''] });
+const DISC = 'Settlement discount, paid in cash';
+/* The discount on an issued invoice follows the payments on its sessions: added when they are settled in cash, taken off if that payment is undone. Number, date and services stay as issued. */
+function followDisc(ids) {
+  const seen = new Set(), up = []; ids.map(i => S.b[i]).filter(Boolean).forEach(b => { const v = invOf(b); if (!v || seen.has(v.id)) return; seen.add(v.id);
+    const bs = invBooks(v).filter(x => num(x.dc)), dcs = Object.fromEntries(bs.map(x => [x.id, x.dc])), was = v.dcs || {}; if (Object.keys({ ...dcs, ...was }).every(k => num(dcs[k]) === num(was[k]))) return;
+    const ln = v.ln.filter(l => l.ds !== DISC); linesFrom(bs).filter(l => l.ds === DISC).forEach(l => { const at = ln.map(x => x.p).lastIndexOf(l.p); ln.splice(at < 0 ? ln.length : at + 1, 0, l); });
+    up.push({ ...v, ln, dcs }); });
+  if (up.length) put('i', up); return up;
+}
 function linesFrom(bs) {                                  // one line per patient, service and rate, as on the template
   const m = new Map(), add = (p, ds, q, r) => { const k = p + '|' + ds + '|' + r, o = m.get(k); o ? o.q += q : m.set(k, { p, ds, q, r }); };
   [...bs].sort((a, b) => a.cl.localeCompare(b.cl) || (a.d < b.d ? -1 : 1)).forEach(b => {
     if (Math.abs(lineSum(b) - num(b.pay)) < .005) b.l.forEach(l => l.r && add(b.cl, l.n || COL[l.c][2], l.q, l.r));
     else add(b.cl, (b.co ? 'Combo: ' : 'Agreed price: ') + ([...new Set(b.l.map(l => COL[l.c][2].replace(' (oxygen)', '')))].join(', ') || 'services'), 1, num(b.pay));
-    if (b.dc) add(b.cl, 'Settlement discount, paid in cash', 1, -b.dc);
+    if (b.dc) add(b.cl, DISC, 1, -b.dc);
   });
   return [...m.values()];
 }
