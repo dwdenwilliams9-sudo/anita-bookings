@@ -381,3 +381,75 @@ async function statementXLSX(s) {
   }
   await saveFile(`Statement ${s.name} ${s.to}.xlsx`, await wb.xlsx.writeBuffer(), XL);
 }
+
+/* ---------- print or download the page on screen ----------
+   Every tab goes through here: the page is built once more without paging, and its tables become the print-out or the workbook. */
+const MON = Object.fromEntries(MN.map((m, i) => [m, i + 1])), MNY = /^-?R[\d,]+\.\d\d$/;
+function cellOf(td) {
+  const c = td.cloneNode(true); c.querySelectorAll('button.quiet').forEach(e => e.remove()); c.querySelectorAll('br').forEach(e => e.replaceWith(' '));
+  const f = c.querySelector('select,input:not([type=checkbox])'); let s = f ? f.tagName === 'SELECT' ? (f.querySelector('option[selected]') || f.options[0] || {}).textContent : f.getAttribute('value') : c.textContent; s = norm(s || ''); let m;
+  if (MNY.test(s)) return { s, v: +s.replace(/[R,]/g, ''), k: 'm' };
+  if (/^-?\d+(\.\d+)?$/.test(s) && (td.classList.contains('n') || f && f.getAttribute('inputmode')) ) return { s, v: +s, k: 'n' };
+  if (m = /^(?:(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) )?(\d{1,2}) ([A-Z][a-z]{2,3}) (\d{4})(?: (\d\d:\d\d))?$/.exec(s)) if (MON[m[2]]) return { s, v: new Date(`${m[3]}-${pad(MON[m[2]])}-${pad(m[1])}T${m[4] || '00:00'}:00Z`), k: m[4] ? 't' : 'd' };
+  if (m = /^(\d\d)\/(\d\d)\/(\d{4}) (\d\d:\d\d)$/.exec(s)) return { s, v: new Date(`${m[3]}-${m[2]}-${m[1]}T${m[4]}:00Z`), k: 't' };
+  return { s, v: s || null, k: 's' };
+}
+const addTable = (h, heads, rows) => ({ h, heads, right: heads.map(() => false), rows: rows.map(r => ({ c: r.map(x => ({ s: String(x ?? ''), v: x ?? null, k: 's' })) })) });
+function pageModel() {
+  const keep = { ...V }, tab = V.tab; V.full = true; V.pg = V.cpg = V.apg = 0; let html;
+  try { html = tab === 'cal' && fold(V.cs).length < 2 ? calList() : { cal, tx, inv, stm, phy, cli, rate, data, usr, aud }[tab](); } finally { Object.keys(V).forEach(k => k in keep || delete V[k]); Object.assign(V, keep); }
+  const T = document.createElement('template'); T.innerHTML = html; const R = T.content, title = norm((R.querySelector('h1') || {}).textContent || 'Page'), S = [];
+  R.querySelectorAll('table').forEach(t => {
+    const H = [...t.querySelectorAll('thead th')], use = H.map((h, i) => norm(h.textContent) ? i : -1).filter(i => i >= 0), right = use.map(i => H[i].classList.contains('n'));
+    const rows = [...t.querySelectorAll('tbody tr')].map(r => ({ tot: r.classList.contains('tot'), c: use.map(i => r.cells[i] ? cellOf(r.cells[i]) : { s: '', v: null, k: 's' }) }));
+    const w = t.closest('.scroll'), b = w && w.previousElementSibling, h = b && b.tagName === 'H2' ? norm(b.textContent) : '';
+    if (rows.length && !rows.some(r => r.tot) && ['tx', 'inv', 'cli'].includes(tab)) rows.push({ tot: 1, c: use.map((_, i) => { if (!i) return { s: 'Total', v: 'Total', k: 's' }; if (!rows.some(r => r.c[i].k === 'm')) return { s: '', v: null, k: 's' }; const v = r2(rows.filter(r => tab !== 'inv' || r.c[r.c.length - 1].s !== 'Cancelled').reduce((t, r) => t + (r.c[i].k === 'm' ? r.c[i].v : 0), 0)); return { s: money(v), v, k: 'm' }; }) });
+    S.push({ h, heads: use.map(i => norm(H[i].textContent)), right, rows });
+  });
+  if (tab === 'rate') { const y = +V.d.slice(0, 4), L = letter(); S.push(addTable('Physios', ['Physio'], physios().map(p => [p])), addTable(`Public holidays ${y}`, ['Date', 'Holiday'], [...Object.entries(holidays(y)), ...cfg('hols', []).map(h => [h.d, h.n])].sort().map(([d, n]) => [dmy(d), n])), addTable('Setup', ['Item', 'Value'], [['Standard VAT rate', vatRate() + '%'], ['Next invoice number', nextInvNo()], ['Practice and address', L.left.filter(Boolean).join(', ')], ['Contact and registration', L.right.filter(Boolean).join(', ')], ['Banking details', L.bank.filter(Boolean).join(', ')]])); }
+  if (tab === 'data') { const B = bookings(); S.push(addTable('Records in the app', ['Records', 'Number'], [['Sessions', B.filter(b => !b.f).length], ['Clients', clients().length], ['Invoices', live('i').length], ['Physios', physios().length], ['Audit trail entries', live('a').length]]), addTable('Rows to check from the workbook', ['Check', 'Rows'], Object.values(CHECKS).map(([n, f]) => [n, B.filter(f).length]))); S.slice(-2).forEach(s => { s.right[1] = true; s.rows.forEach(r => r.c[1].k = 'n'); }); }
+  const per = (a, b) => a || b ? `${a ? dmy(a) : 'Start'} to ${b ? dmy(b) : 'latest'}` : '', so = (v, t) => v ? t + v : '';
+  const sub = { tx: [per(V.from, V.to), so(V.q, 'Search: '), V.mth && 'Paid by: ' + (V.mth === 'none' ? 'not recorded' : V.mth), V.st !== 'all' && 'Status: ' + (STN[V.st] || { owing: 'Any amount owing', uninv: 'Not invoiced yet' }[V.st] || (CHECKS[V.st] || [''])[0])], cal: [so(V.ph, 'Physio: '), fold(V.cs).length > 1 && 'Name: ' + norm(V.cs)], phy: [phyPer()], cli: [so(V.cq, 'Search: ')], aud: [per(V.auf, V.auz), so(V.auu, 'User: '), so(V.aut, 'Action: '), so(V.auq, 'Search: ')], stm: ['At ' + dmy(today())] }[tab] || [];
+  return { title, sub: sub.filter(Boolean).join('  |  '), S: S.filter(s => s.rows.length) };
+}
+const pageName = M => (M.title + (M.sub ? ' ' + M.sub : '')).replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, ' ').slice(0, 90).trim();
+async function pagePDF() {
+  const M = pageModel(); if (!M.S.length) throw Error('There is nothing on this page to print.');
+  const X = await pdfDoc(), { p, img, T, F } = X; p.addPage('a4', 'landscape'); p.deletePage(1); const W = 281, x0 = 8, end = 199;
+  p.addImage(img, 'PNG', x0, 7, 52, 15); T(M.title, 289, 14, { b: 1, s: 15, a: 'right', c: PE, w: 200 }); if (M.sub) T(M.sub, 289, 20, { s: 9, a: 'right', w: 200 }); let y = 27;
+  for (const s of M.S) {
+    const fs = s.heads.length > 9 ? 7 : 8, lh = fs * .42, wd = (t, b) => { p.setFont('C', b ? 'bold' : 'normal'); p.setFontSize(fs); return p.getTextWidth(t); };
+    const full = s.heads.map((h, i) => Math.max(wd(h, 1), ...s.rows.map(r => wd(r.c[i].s, r.tot))) + 3), least = s.heads.map((h, i) => Math.min(full[i], s.right[i] || s.rows.some(r => 'mdt'.includes(r.c[i].k)) ? full[i] : 24));
+    let C = full, tot = full.reduce((a, b) => a + b, 0); if (tot > W) { const base = least.reduce((a, b) => a + b, 0), k = Math.max(0, (W - base) / (tot - base)); C = least.map((m, i) => m + (full[i] - m) * k); tot = C.reduce((a, b) => a + b, 0); if (tot > W) C = C.map(c => c * W / tot); } else if (s.heads.length > 3) C = full.map(c => c * W / tot);
+    const at = C.map((c, i) => x0 + C.slice(0, i).reduce((a, b) => a + b, 0)), tw = C.reduce((a, b) => a + b, 0);
+    const head = () => { F(PE, x0, y, tw, 6); s.heads.forEach((h, i) => T(h, s.right[i] ? at[i] + C[i] - 1.5 : at[i] + 1.5, y + 4.1, { b: 1, s: fs, c: WH, a: s.right[i] ? 'right' : 'left', w: C[i] - 2.5 })); y += 6; };
+    if (y > end - 25) { p.addPage('a4', 'landscape'); y = 12; } if (s.h) { T(s.h, x0, y + 4, { b: 1, s: 11, c: PE }); y += 7; } head();
+    for (const r of s.rows) {
+      p.setFont('C', r.tot ? 'bold' : 'normal'); p.setFontSize(fs); const c = r.c.map((x, i) => s.right[i] || x.k !== 's' ? [x.s] : p.splitTextToSize(x.s, C[i] - 2.5)), hh = Math.max(...c.map(l => l.length)) * lh + 1.9;
+      if (y + hh > end) { p.addPage('a4', 'landscape'); y = 12; head(); } if (r.tot) F([226, 236, 241], x0, y, tw, hh);
+      c.forEach((l, i) => l.forEach((t, j) => T(t, s.right[i] ? at[i] + C[i] - 1.5 : at[i] + 1.5, y + lh + .4 + j * lh, { b: r.tot, s: fs, a: s.right[i] ? 'right' : 'left', w: C[i] - 2 }))); p.setDrawColor(205); p.setLineWidth(.1); p.line(x0, y + hh, x0 + tw, y + hh); y += hh;
+    } y += 8;
+  }
+  const n = p.getNumberOfPages(); for (let i = 1; i <= n; i++) { p.setPage(i); T('Anita van der Lingen Physiotherapy', x0, 205, { s: 7.5, c: [90, 90, 90] }); T(`Printed ${sTime(Date.now())}${U ? ' by ' + U.n : ''}   Page ${i} of ${n}`, 289, 205, { s: 7.5, a: 'right', c: [90, 90, 90] }); }
+  await outPDF(pageName(M) + '.pdf', p, true);
+}
+async function pageXLSX() {
+  const M = pageModel(); if (!M.S.length) throw Error('There is nothing on this page to download.'); await lib('exceljs.min.js');
+  const wb = new ExcelJS.Workbook(), names = new Set(), FM = { m: R0, d: 'dd/mm/yyyy', t: 'dd/mm/yyyy hh:mm' }; wb.creator = 'Anita van der Lingen Physiotherapy'; wb.calcProperties = { fullCalcOnLoad: true };
+  const put1 = (s, nm) => {
+    nm = nm.replace(/[\\/:*?[\]]+/g, ' ').replace(/\s+/g, ' ').slice(0, 28).trim() || 'Page'; let k = nm, i = 2; while (names.has(k.toLowerCase())) k = nm + ' ' + i++; names.add(k.toLowerCase());
+    const ws = wb.addWorksheet(k, { views: [{ state: 'frozen', ySplit: 1, zoomScale: 80 }] }); ws.addRow(s.heads); headRow(ws);
+    s.rows.forEach(r => { const n = ws.rowCount + 1, w = ws.addRow(r.c.map((c, i) => r.tot && c.k !== 's' && n > 2 && Math.abs(s.rows.filter(x => !x.tot).reduce((t, x) => t + (typeof x.c[i].v === 'number' ? x.c[i].v : 0), 0) - c.v) < .005 ? { formula: `SUM(${colL(i + 1)}2:${colL(i + 1)}${n - 1})`, result: c.v } : c.v)); r.c.forEach((c, i) => { if (FM[c.k]) w.getCell(i + 1).numFmt = FM[c.k]; }); if (r.tot) { w.font = { bold: true }; w.eachCell({ includeEmpty: true }, c => { c.fill = fill('FFE2ECF1'); c.border = { top: thin }; }); } });
+    s.heads.forEach((h, i) => { const l = Math.max(h.length, ...s.rows.map(r => r.c[i].s.length)); ws.getColumn(i + 1).width = Math.min(60, Math.max(9, l + 3)); ws.getColumn(i + 1).alignment = { wrapText: l > 57, vertical: 'top' }; }); ws.getRow(1).alignment = { wrapText: true, vertical: 'middle' };
+    const z = s.rows.filter(r => !r.tot).length + 1; if (z > 2) ws.autoFilter = `A1:${colL(s.heads.length)}${z}`; bigSheet(ws, `A1:${colL(s.heads.length)}${ws.rowCount}`); ws.headerFooter.oddHeader = '&L&8' + (M.title + (M.sub ? ', ' + M.sub : '')).replace(/&/g, '&&').slice(0, 200); return ws;
+  };
+  if (V.tab === 'phy' && !V.pp) phyBook(M, put1, wb); else M.S.forEach(s => put1(s, s.h || M.title));
+  await saveFile(pageName(M) + '.xlsx', await wb.xlsx.writeBuffer(), XL);
+}
+/* The physio summary as a workbook: the figures add up the Sessions sheet, and every name and amount links to that physio's sessions. */
+function phyBook(M, put1, wb) {
+  const s = M.S[0], keep = V.pp; V.pp = { p: '*', f: 'all', sort: 1 }; let d; try { d = pageModel().S[0]; } finally { V.pp = keep; } if (!d) return put1(s, 'Physio summary');
+  const ws = put1(s, 'Physio summary'), ds = put1(d, 'Sessions'), P = d.heads.indexOf('Physio'), last = d.rows.filter(r => !r.tot).length + 1, rg = h => { const c = colL(d.heads.indexOf(h) + 1); return `Sessions!$${c}$2:$${c}$${last}`; }, lk = { color: { argb: 'FF0563C1' }, underline: true };
+  const tr = s.rows.findIndex(r => r.tot) + 2; s.heads.forEach((h, j) => { if (j && h !== 'Clients') ws.getCell(tr, j + 1).value = { formula: h === 'Bookings' ? `COUNTA(${rg('Physio')})` : `SUM(${rg(h)})`, result: s.rows[tr - 2].c[j].v }; });
+  s.rows.forEach((r, i) => { if (r.tot) return; const n = i + 2, nm = r.c[0].s, at = d.rows.findIndex(x => !x.tot && x.c[P].s === nm) + 2; s.heads.forEach((h, j) => { const c = ws.getCell(n, j + 1); if (d.heads.includes(h) && d.right[d.heads.indexOf(h)]) c.value = { formula: `SUMIFS(${rg(h)},${rg('Physio')},$A${n})`, result: r.c[j].v }; else if (h === 'Bookings') c.value = { formula: `COUNTIFS(${rg('Physio')},$A${n})`, result: r.c[j].v }; else if (!j && at > 1) c.value = { text: nm, hyperlink: `#'Sessions'!A${at}` }; if (at > 1) { c.font = lk; if (j) c.value = { formula: `HYPERLINK("#'Sessions'!A${at}",${c.value && c.value.formula || r.c[j].v})`, result: r.c[j].v }; } }); });
+}
