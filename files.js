@@ -86,7 +86,7 @@ async function exportWorkbook(list, label, whole) {
     const n = i + 2, c = M[key(b.cl)] || {}, amt = COLS.map(([k]) => { const v = b.l.filter(l => l.c === k).reduce((t, l) => t + l.q * l.r, 0); return v || null; });
     const x = b.st === 'x', tot = r2(amt.reduce((t, v) => t + (v || 0), 0));
     const pf = b.pay == null ? null : x ? 0 : b.h ? b.pay : b.co ? { formula: 'W' + n, result: b.pay } : { formula: 'V' + n, result: b.pay };
-    ws.addRow([utc(b.d), c.gn, c.g, c.no, b.ct, b.rt, b.cl, c.vn, c.em, c.ph, ...amt, b.tv != null ? b.tv : { formula: `SUM(K${n}:U${n})`, result: tot }, b.co, b.cc, pf, b.inv, b.pd || null,
+    ws.addRow([utc(b.d), c.gn, c.g, c.no, b.ct, b.rt, b.cl, c.vn, c.em, c.ph, ...amt, b.tv != null ? b.tv : { formula: `SUM(K${n}:U${n})`, result: tot }, b.co, b.cc, pf, invNo(b), b.pd || null,
       { formula: `Y${n}-AA${n}`, result: out(b) }, ...['Card', 'EFT', 'Cash', 'Vital'].map(m => b.m === m ? 'Yes' : null), utc(b.rd), b.rn, b.t, b.e, b.py, x ? 'Cancelled' : 'Booked', b.id, b.by || (b.h ? 'Workbook' : null), wall(b.at), b.mb, wall(b.ma)].map(v => v === '' || v === undefined ? null : v));
   });
   const N = list.length + 1;
@@ -96,9 +96,9 @@ async function exportWorkbook(list, label, whole) {
   const st = wb.addWorksheet('Statement', { views: [{ state: 'frozen', ySplit: 1, zoomScale: 80 }] });
   st.columns = [26, 15, 18, 7, 7, 7, 7, 14, 15, 15, 17].map(width => ({ width }));
   st.addRow(['CLIENT DESCRIPTION', 'Invoice Number', 'Receipt Number', 'Card', 'EFT', 'Cash', 'Vital', 'Date of Receipt', 'Sum of Total to Pay', 'Sum of Paid', 'Sum of Total Outstanding']);
-  const G = {}; list.filter(b => b.st !== 'x').forEach(b => { const k = [b.cl, b.inv, b.rn, b.m, b.rd].join('\u0001'); const g = G[k] = G[k] || { b, p: 0, d: 0, o: 0 }; g.p += num(b.pay); g.d += num(b.pd); g.o += out(b); });
-  const gs = Object.values(G).sort((a, b) => a.b.cl.localeCompare(b.b.cl) || a.b.inv.localeCompare(b.b.inv));
-  gs.forEach(({ b, p, d, o }) => st.addRow([b.cl, b.inv || null, b.rn || null, ...['Card', 'EFT', 'Cash', 'Vital'].map(m => b.m === m ? 'Yes' : null), utc(b.rd), r2(p), r2(d), r2(o)]));
+  const G = {}; list.filter(b => b.st !== 'x').forEach(b => { const k = [b.cl, invNo(b), b.rn, b.m, b.rd].join('\u0001'); const g = G[k] = G[k] || { b, p: 0, d: 0, o: 0 }; g.p += num(b.pay); g.d += num(b.pd); g.o += out(b); });
+  const gs = Object.values(G).sort((a, b) => a.b.cl.localeCompare(b.b.cl) || invNo(a.b).localeCompare(invNo(b.b)));
+  gs.forEach(({ b, p, d, o }) => st.addRow([b.cl, invNo(b) || null, b.rn || null, ...['Card', 'EFT', 'Cash', 'Vital'].map(m => b.m === m ? 'Yes' : null), utc(b.rd), r2(p), r2(d), r2(o)]));
   const e = gs.length + 1, sum = (c, f) => ({ formula: `SUM(${c}2:${c}${e})`, result: r2(gs.reduce((t, g) => t + g[f], 0)) });
   st.addRow(['Grand Total', null, null, null, null, null, null, null, sum('I', 'p'), sum('J', 'd'), sum('K', 'o')]).font = { bold: true };
   st.getColumn(8).numFmt = 'dd/mm/yyyy'; [9, 10, 11].forEach(k => st.getColumn(k).numFmt = R0); headRow(st); bigSheet(st, `A1:K${e + 1}`);
@@ -139,7 +139,6 @@ function linesFrom(bs) {                                  // one line per patien
   });
   return [...m.values()];
 }
-const nextInvNo = d => { const p = 'A' + d.slice(8) + d.slice(5, 7) + d.slice(0, 4), n = Object.values(S.i).filter(v => (v.no || '').startsWith(p)).map(v => +v.no.slice(p.length) || 0); return p + pad(Math.max(0, ...n) + 1); };
 
 function invoiceHTML(v) {
   const L = letter(), T = invTotals(v), box = (h, rows) => `<div class="ih">${h}</div>${rows.map(r => `<div class="ic">${esc(r) || '&nbsp;'}</div>`).join('')}`;
@@ -243,7 +242,7 @@ async function statementPDF(s) {
   const head = () => { F(PE, 15, y, 180, 6); ['DATE', 'PATIENT', 'SERVICE', 'INVOICE', 'RECEIPT'].forEach((h, i) => (s.multi || i !== 1) && T(h, C[i] + 1, y + 4, { b: 1, s: 8, c: WH })); ['TO PAY', 'PAID', 'BALANCE'].forEach((h, i) => R(h, 5 + i, y + 4, { b: 1, c: WH })); y += 6; }; head();
   const row = (c, o = {}) => { if (y > 272) { p.addPage(); y = 15; head(); } c.forEach((x, i) => i < 5 ? (s.multi || i !== 1) && T(x, C[i] + 1, y + 3.7, { s: 8, w: C[i + 1] - C[i] - 2, ...o }) : R(x, i, y + 3.7, o)); p.setDrawColor(200); p.setLineWidth(.1); p.line(15, y + 5, 195, y + 5); y += 5; };
   if (s.bf) row([dmy(s.from), '', 'Balance brought forward', '', '', '', '', money(s.bf)], { b: 1 });
-  s.rows.forEach(b => row([dmy(b.d), b.cl, desc(b), b.inv, [b.m, b.rn, b.rd && dmy(b.rd)].filter(Boolean).join(' '), money(num(b.pay)), money(num(b.pd)), money(out(b))]));
+  s.rows.forEach(b => row([dmy(b.d), b.cl, desc(b), invNo(b), [b.m, b.rn, b.rd && dmy(b.rd)].filter(Boolean).join(' '), money(num(b.pay)), money(num(b.pd)), money(out(b))]));
   if (y > 245) { p.addPage(); y = 15; } F(OR, 15, y, 180, 6.5); T('TOTAL DUE', 16, y + 4.6, { b: 1, s: 11, c: WH }); R(money(s.pay), 5, y + 4.5, { b: 1, c: WH, s: 9 }); R(money(s.pd), 6, y + 4.5, { b: 1, c: WH, s: 9 }); R(money(s.bal), 7, y + 4.5, { b: 1, c: WH, s: 9 }); y += 12;
   AG.forEach((h, i) => { F([226, 236, 241], 15 + i * 27, y, 26.5, 5); T(h, 28 + i * 27, y + 3.6, { b: 1, s: 8, a: 'center' }); B(15 + i * 27, y + 5, 26.5, 5.5); T(money(s.age[i]), 28 + i * 27, y + 8.8, { a: 'center' }); });
   T('BANKING DETAILS:', 194, y + 3, { b: 1, s: 10, a: 'right' }); L.bank.forEach((x, i) => T(x, 194, y + 7.5 + i * 4.3, { s: 8.5, a: 'right' })); y += 31; T(L.foot[0].replace('invoice', 'statement'), 105, y, { s: 7.5, a: 'center' }); T(L.foot[1], 105, y + 4, { b: 1, s: 7.5, a: 'center' });
@@ -255,7 +254,7 @@ async function statementXLSX(s) {
   [['STATEMENT: ' + s.name], [(s.from ? dmy(s.from) : 'All sessions') + ' to ' + dmy(s.to)], [L.left.filter(Boolean).join(', ')], [L.right.filter(Boolean).join(' | ')], []].forEach((r, i) => ws.addRow(r).font = { bold: i < 2, size: i ? 10 : 14 });
   const h = ws.addRow(['Date', 'CLIENT DESCRIPTION', 'Service', 'Invoice Number', 'Receipt Number', 'Card', 'EFT', 'Cash', 'Vital', 'Date of Receipt', 'Total to Pay', 'Paid', 'Total Outstanding']); h.eachCell(c => { c.font = { bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = fill(PETROL); c.alignment = { wrapText: true, vertical: 'middle' }; });
   const a = ws.rowCount + 1, U = d => d ? new Date(d + 'T00:00:00Z') : null; if (s.bf) ws.addRow([U(s.from), null, 'Balance brought forward', ...Array(9).fill(null), s.bf]);
-  s.rows.forEach(b => { const n = ws.rowCount + 1; ws.addRow([U(b.d), b.cl, desc(b), b.inv || null, b.rn || null, ...['Card', 'EFT', 'Cash', 'Vital'].map(m => b.m === m ? 'Yes' : null), U(b.rd), num(b.pay), num(b.pd), { formula: `K${n}-L${n}`, result: out(b) }]); });
+  s.rows.forEach(b => { const n = ws.rowCount + 1; ws.addRow([U(b.d), b.cl, desc(b), invNo(b) || null, b.rn || null, ...['Card', 'EFT', 'Cash', 'Vital'].map(m => b.m === m ? 'Yes' : null), U(b.rd), num(b.pay), num(b.pd), { formula: `K${n}-L${n}`, result: out(b) }]); });
   const z = Math.max(a, ws.rowCount), t = ws.addRow(['Grand Total', ...Array(9).fill(null), ...[['K', s.pay], ['L', s.pd], ['M', s.bal]].map(([c, result]) => ({ formula: `SUM(${c}${a}:${c}${z})`, result }))]); for (let i = 1; i < 14; i++) { t.getCell(i).font = { bold: true, color: { argb: 'FFFFFFFF' } }; t.getCell(i).fill = fill(ORANGE); }
   ws.addRow([]); const ah = ws.addRow([null, ...AG]), av = ws.addRow([null, ...s.age]); ah.font = { bold: true }; av.eachCell(c => c.numFmt = R0); ws.addRow([]); ['BANKING DETAILS:', ...L.bank].forEach((x, i) => ws.addRow([x]).font = { bold: !i });
   for (let r = a; r <= z + 1; r++) { [1, 10].forEach(c => ws.getCell(r, c).numFmt = 'dd/mm/yyyy'); [11, 12, 13].forEach(c => ws.getCell(r, c).numFmt = R0); }

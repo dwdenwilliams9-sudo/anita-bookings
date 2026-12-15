@@ -121,9 +121,22 @@ function auditOf(k, o, r, act) {
   }
   if (k === 'c') return A(r.x ? 'Client deleted' : o ? 'Client changed' : 'Client added', o && !r.x && o.n !== r.n ? `Name: ${o.n} to ${r.n}` : '', { cl: r.n });
   if (k === 'i') return A(r.st === 'x' ? 'Invoice cancelled' : 'Invoice issued', `${r.no}, ${money(invTotals(r).inc)} incl. VAT, ${vatLabel(r)}`, { cl: r.bt, d: r.d });
-  return A(act || { services: 'Rates changed', physios: 'Physio list changed', vat: 'VAT rate changed', hols: 'Extra holidays changed', letter: 'Letterhead changed' }[r.id] || 'Setup changed', act && r.v ? r.v.n || '' : '');
+  return A(act || { services: 'Rates changed', physios: 'Physio list changed', vat: 'VAT rate changed', hols: 'Extra holidays changed', invFrom: 'Invoice numbering changed', letter: 'Letterhead changed' }[r.id] || 'Setup changed', act && r.v ? r.v.n || '' : '');
 }
 function audit(list) { const ts = Date.now(), p = iso(new Date()).replace(/-/g, ''), l = [].concat(list).map(x => ({ id: p + '-' + uid(), ts, u: ts, by: U ? U.n : '', cl: '', d: '', t: '', py: '', det: '', ref: '', ...x })); l.forEach(r => S.a[r.id] = r); store.save('a', l); }
+
+/* ---------- invoice numbers: one running series, and one live invoice per booking ---------- */
+let IX = null;                                            // booking id -> its live invoice, taken from the invoices themselves
+function invOf(b) { if (!IX) { IX = { by: {}, off: new Set() }; live('i').forEach(v => v.st === 'x' ? IX.off.add(v.no) : v.ids.forEach(i => IX.by[i] = v)); } return IX.by[b.id] || null; }
+const invNo = b => { const v = invOf(b); return v ? v.no : b.inv && !IX.off.has(b.inv) ? b.inv : ''; };
+const vNum = s => { const m = /^V\s*0*(\d{1,7})\b/i.exec(s || ''); return m ? +m[1] : 0; };
+/* The workbook often has the V number in its Receipt column; such a session counts as invoiced too. */
+const docNo = b => invNo(b) || (b.h && vNum(b.rn) ? norm(b.rn) : '');
+const toInvoice = b => !docNo(b) && due(b) > 0;
+const usedInv = () => Math.max(0, ...Object.values(S.i).map(v => vNum(v.no)), ...Object.values(S.b).map(b => Math.max(vNum(b.inv), b.h ? vNum(b.rn) : 0)));
+const lastInv = () => Math.max(usedInv(), cfg('invFrom', 1) - 1);
+const nextInvNo = () => 'V' + String(lastInv() + 1).padStart(5, '0');
+const holdAll = () => { const c = {}; KINDS.forEach(k => c[k] = { ...S[k] }); return () => { KINDS.forEach(k => S[k] = c[k]); IX = null; }; };
 
 /* ---------- one physio, one client at a time ---------- */
 const endOf = b => b.e ? t2m(b.e) : t2m(b.t) + 45;
@@ -131,7 +144,7 @@ const clashOf = (b, also = []) => !b.t || !b.py || b.st === 'x' ? [] : [...booki
 
 function put(k, recs, at, act) {                              // save one or more records everywhere; at = 1 for workbook rows, so any later edit wins
   recs = [].concat(recs); const u = at || Date.now();
-  const notes = [];
+  const notes = []; IX = null;
   recs.forEach(r => {
     const o = S[k][r.id];
     if (!at) {
@@ -145,7 +158,7 @@ function put(k, recs, at, act) {                              // save one or mor
 const setCfg = (id, v, at) => put('g', { id, v }, at);
 const drop = (k, r) => put(k, { id: r.id, x: 1, ...(k === 'c' ? { n: r.n } : {}), ...(k === 'b' ? { d: r.d, l: [] } : {}) });
 function merge(from) {                                   // newest change of each record wins
-  let n = 0;
+  let n = 0; IX = null;
   for (const k of KINDS) for (const [id, r] of Object.entries(from[k] || {})) {
     if (!r || typeof r !== 'object' || !/^[\w-]+$/.test(id) || r.id !== id) continue;
     if (!S[k][id] || (r.u || 0) > (S[k][id].u || 0)) { S[k][id] = r; n++; }
@@ -158,7 +171,8 @@ const backupAll = () => ({ ...snapshotAll(), g: Object.fromEntries(Object.entrie
 
 /* ---------- storage inside Claude: the artifact's own private database ---------- */
 function claudeStore() {
-  let db, busy = new Set(), q = {}, fails = 0;
+  let db, busy = new Set(), q = {}, fails = 0; const me = 't' + uid();
+  const take = snap => { const f = { b: {}, c: {}, i: {}, g: {}, a: {} }; snap.docs.forEach(d => Object.entries(d.data().r || {}).forEach(([p, r]) => { if (f[p[0]]) f[p[0]][p.slice(2)] = JSON.parse(JSON.stringify(r)); })); return merge(f); };
   const flush = async doc => {
     if (busy.has(doc) || !q[doc]) return; busy.add(doc);
     const part = q[doc]; delete q[doc];
@@ -184,6 +198,15 @@ function claudeStore() {
       state('Saving…'); if (db) Object.keys(q).forEach(flush);
     },
     retry() { fails = 0; Object.keys(q).forEach(flush); },
+    /* Run a change that must not happen twice at once, on the newest records: others wait for the lease. */
+    async alone(fn) {
+      const lock = db.doc('vital/lock'); let got = false;
+      for (let i = 0; i < 12 && !got; i++) { got = (await lock.acquire({ holder: me, ttlMs: 8000 })).acquired; if (!got) await new Promise(r => setTimeout(r, 900)); }
+      if (!got) throw Error('Someone else is issuing an invoice right now. Try again in a moment.');
+      take(await db.collection('vital').limit(1000).get()); const out = fn();
+      for (let i = 0; i < 60 && (Object.keys(q).length || busy.size); i++) { if (store.bad) throw Error('The invoice is not saved yet. Use the red message at the top to retry.'); await new Promise(r => setTimeout(r, 150)); }
+      return out;
+    },
     async start(ready) {
       db = window.claude && await window.claude.use('db');
       if (!db) return ready('This view cannot reach the app’s data. Open the app signed in to claude.ai.');
@@ -191,9 +214,7 @@ function claudeStore() {
       try { const r = await fetch('seed.json'); if (r.ok) merge(await r.json()); else throw 0; } catch { setTimeout(() => toast('The client list could not be read. Reload the app.', 1), 500); }   // the practice's workbook; saved changes are laid over it
       const timer = setTimeout(() => state('Data not reached yet – still trying', 1), 10000);
       db.collection('vital').onSnapshot(snap => {
-        const f = { b: {}, c: {}, i: {}, g: {}, a: {} };
-        snap.docs.forEach(d => Object.entries(d.data().r || {}).forEach(([p, r]) => { if (f[p[0]]) f[p[0]][p.slice(2)] = JSON.parse(JSON.stringify(r)); }));
-        const n = merge(f);
+        const n = take(snap);
         if (!snap.metadata.fromCache) { clearTimeout(timer); if (!Object.keys(q).length) state('Saved'); if (first) { first = false; return ready(); } }
         if (n && !first) onChange();
       }, e => { clearTimeout(timer); state('Data store closed: ' + e.message, 1); if (first) ready(e.message); });
@@ -228,7 +249,7 @@ const idb = (mode, f) => new Promise((ok, no) => {
   o.onsuccess = () => { const t = o.result.transaction('s', mode), r = f(t.objectStore('s')); t.oncomplete = () => { ok(r.result); o.result.close(); }; t.onerror = () => no(t.error); };
 });
 function githubStore() {
-  let key = null, dev = {}, tSave, tSync, syncing = false, again = false, started = false;
+  let key = null, held = false, dev = {}, tSave, tSync, syncing = false, again = false, started = false;
   const state = (t, bad) => { store.msg = t; store.bad = !!bad; syncLabel(); };
   const people = () => Object.fromEntries(Object.entries(S.g).filter(([i]) => i.startsWith('u-')));
   const boxed = async extra => ({ v: 2, users: people(), ...await seal({ ...snapshotAll(), ...extra }, key) });      // only names, roles and locked keys stay readable
@@ -250,7 +271,7 @@ function githubStore() {
     begin() { if (started) return; started = true; self.sync(); setInterval(() => document.visibilityState === 'visible' && self.sync(), 30000); addEventListener('online', () => self.sync()); },
     async takeSetup(text) { const o = JSON.parse(text); if (o.app !== 'anita-setup' || !o.box || o.box.v !== 2) throw Error('That is not a setup file from this app.'); const was = await idb('readonly', s => s.get('box')); if (was && !(await idb('readonly', s => s.get('prev')))) await idb('readwrite', s => s.put(was, 'prev')); await idb('readwrite', s => s.put(JSON.stringify(o.box), 'box')); Object.keys(S.g).filter(i => i.startsWith('u-')).forEach(i => delete S.g[i]); self.old = false; },
     async setupFile() { await writeLocal(); return JSON.stringify({ app: 'anita-setup', box: JSON.parse(await idb('readonly', s => s.get('box'))) }); },
-    save() { state('Saving…'); clearTimeout(tSave); tSave = setTimeout(self.flush, 250); clearTimeout(tSync); tSync = setTimeout(() => self.sync(), 2500); },
+    save() { if (held) return; state('Saving…'); clearTimeout(tSave); tSave = setTimeout(self.flush, 250); clearTimeout(tSync); tSync = setTimeout(() => self.sync(), 2500); },
     async flush() { if (!key) return; try { await writeLocal(); state(dev.repo ? 'Saved here, sync waiting' : 'Saved on this device'); } catch (e) { state('Not saved on this device: ' + e.message, 1); } },
     retry() { self.flush().then(() => self.sync()); },
     async connect(repo, token) {
@@ -258,6 +279,27 @@ function githubStore() {
       if (!r.ok) throw Error(r.status === 404 ? 'Repository not found with this key.' : 'GitHub refused the key (' + r.status + ').');
       const j = await r.json(); if (!j.private) throw Error('That repository is public. Client records may only go to a private repository.');
       dev = { repo, token }; await writeLocal(); try { await self.sync(true); } catch (e) { dev = {}; await writeLocal(); throw e; }
+    },
+    /* Issue on the newest shared records, and keep the change only if GitHub accepts it. If another device saved
+       in between, GitHub refuses, the change is undone here and made again on the newer records. */
+    async alone(fn) {
+      if (!dev.repo) { const out = fn(); await writeLocal(); return out; }
+      for (let i = 0; syncing && i < 80; i++) await new Promise(r => setTimeout(r, 150));
+      if (syncing) throw Error('The app is still syncing. Try again in a moment.');
+      syncing = true; let undo = null;
+      try {
+        for (let n = 0; n < 6; n++) {
+          const g = await api(); let sha;
+          if (g.status === 200) { const j = await g.json(); sha = j.sha; const box = JSON.parse(j.content ? new TextDecoder().decode(unb64(j.content)) : await (await api({ headers: { Accept: 'application/vnd.github.raw+json' } })).text()); merge(await unseal(box, key)); }
+          else if (g.status !== 404) throw Error('GitHub answered ' + g.status);
+          undo = holdAll(); held = true; let out; try { out = fn(); } finally { held = false; }
+          const p = await api({ method: 'PUT', body: JSON.stringify({ message: 'Issue invoice', content: b64(new TextEncoder().encode(JSON.stringify(await boxed()))), ...(sha ? { sha } : {}) }) });
+          if (p.ok) { undo = null; await writeLocal(); state('Synced ' + hm()); return out; }
+          undo(); undo = null; if (p.status !== 409 && p.status !== 422) throw Error('GitHub refused the save (' + p.status + ').');
+        }
+        throw Error('Other devices are saving at the same time. Try again in a moment.');
+      } catch (e) { if (undo) undo(); throw e instanceof TypeError || !navigator.onLine ? Error('You need an internet connection to issue an invoice, so that its number stays unique.') : e; }
+      finally { syncing = false; if (again) { again = false; self.sync(); } }
     },
     async disconnect() { dev = {}; await writeLocal(); state('Saved on this device'); },
     async sync(loud) {
