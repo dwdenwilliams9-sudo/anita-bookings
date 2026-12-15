@@ -120,9 +120,9 @@ async function exportWorkbook(list, label, whole) {
   const more = [
     ['FFC6E9B8', ['RECORD TYPE', 14, 0, x => x.b.f ? 'Transfer fee' : 'Session'], ['STATUS', 11, 0, x => can(x.b) ? 'Cancelled' : 'Booked'], ['START TIME', 8, 0, x => x.b.t], ['END TIME', 8, 0, x => x.b.e], ['MINUTES', 9, 0, x => x.b.t && x.b.e ? t2m(x.b.e) - t2m(x.b.t) : null], ['PHYSIO', 12, 0, x => x.b.py], ['HOURS', 12, 0, x => x.b.t ? dayKind(x.b.d, x.b.t) === 'after' ? 'After hours' : 'Normal' : null], ['PUBLIC HOLIDAY', 16, 0, x => holiday(x.b.d)],
       ['SERVICES, SESSIONS AND RATES', 46, 0, x => svcText(x.b)], ['SESSIONS QTY', 10, 0, x => x.b.l.reduce((t, l) => t + l.q, 0) || null], ['VALUE BEFORE CANCELLING', 13, R0, x => can(x.b) ? x.b.pay : null]],
-    ['FFFFE699', ['PAYMENT STATUS', 12, 0, x => STN[status(x.b)]], ['PAID BY', 12, 0, x => x.b.m], ['SETTLEMENT DISCOUNT', 13, R0, x => x.b.dc || null], ['PAID BY MEDICAL AID', 12, 0, yes('Medical Aid')], ['BILLED EXCL VAT', 12, R0, x => can(x.b) || x.b.f ? null : exVat(x.b) || null], ['COMMISSION %', 12, '0.##', x => can(x.b) ? null : commPct(x.b.py || '', x.b.d) || null], ['COMMISSION', 12, R0, x => can(x.b) ? null : comm(x.b) || null]],
+    ['FFFFE699', ['PAYMENT STATUS', 12, 0, x => STN[status(x.b)]], ['PAID BY', 12, 0, x => x.b.m], ['SETTLEMENT DISCOUNT', 13, R0, x => x.b.dc || null], ['PAID BY MEDICAL AID', 12, 0, yes('Medical Aid')], ['PHYSIO SERVICES EXCL VAT', 12, R0, x => can(x.b) || x.b.f ? null : exVat(x.b) || null], ['COMMISSION %', 12, '0.##', x => can(x.b) ? null : commPct(x.b.py || '', x.b.d) || null], ['COMMISSION', 12, R0, x => can(x.b) ? null : comm(x.b) || null]],
     ['FFF7C7AC', ['MEDICAL AID', 20, 0, x => x.c.ma], ['MEDICAL AID PLAN', 18, 0, x => x.c.mp], ['MEDICAL AID NUMBER', 18, 0, x => x.c.mn], ['CLIENT USUAL TYPE', 20, 0, x => x.c.n ? TYN[x.c.cty] || 'By service' : null], ['CLIENT RATE TYPE', 18, 0, x => x.c.rt], ['CLIENT ADDRESS 1', 24, 0, x => A(x.c, 0)], ['CLIENT ADDRESS 2', 24, 0, x => A(x.c, 1)], ['CLIENT ADDRESS 3', 24, 0, x => A(x.c, 2)], ['CLIENT USUAL VAT', 14, 0, x => x.c.n ? x.c.vt === 'Z' ? 'Zero rated' : 'Standard rate' : null]],
-    ['FFD9C9F2', ['INVOICE DATE', 12, D, x => x.v && utc(x.v.d)], ['INVOICED TO', 26, 0, x => x.v && x.v.il.filter(Boolean).join(', ')], ['DELIVERED TO', 26, 0, x => x.v && x.v.dl.filter(Boolean).join(', ')], ['INVOICE VAT NUMBER', 14, 0, x => x.v && x.v.vn], ['VAT APPLIED', 20, 0, x => x.v && vatLabel(x.v)], ['VAT RATE %', 8, 0, x => x.v && (x.v.vt === 'S' ? x.v.vr : 0)], ['AMOUNT EXCL VAT', 12, R0, x => x.v && (VT[x.b.id] || {}).ex], ['VAT AMOUNT', 12, R0, x => x.v && (VT[x.b.id] || {}).vat], ['AMOUNT INCL VAT', 12, R0, x => x.v && onInv(x.v, x.b)], ['CURRENCY', 10, 0, x => x.v && x.v.cur], ['CANCELLED INVOICES', 44, 0, x => (off[x.b.id] || []).join('; ')]],
+    ['FFD9C9F2', ['INVOICE DATE', 12, D, x => x.v && utc(x.v.d)], ['INVOICED TO', 26, 0, x => x.v && x.v.il.filter(Boolean).join(', ')], ['DELIVERED TO', 26, 0, x => x.v && x.v.dl.filter(Boolean).join(', ')], ['INVOICE VAT NUMBER', 14, 0, x => x.v && x.v.vn], ['VAT APPLIED', 20, 0, x => x.v && vatLabel(x.v)], ['VAT RATE %', 8, 0, x => x.v && (x.v.vt === 'S' ? x.v.vr : 0)], ['AMOUNT EXCL VAT', 12, R0, x => x.v && (VT[x.b.id] || {}).ex], ['VAT AMOUNT', 12, R0, x => x.v && (VT[x.b.id] || {}).vat], ['AMOUNT INCL VAT', 12, R0, x => x.v && onInv(x.v, x.b)], ['CURRENCY', 10, 0, x => x.v && x.v.cur], ['EXCHANGE RATE', 11, '0.00##', x => x.v && isEuro(x.v) ? x.v.fx : null], ['INVOICE TOTAL IN EURO', 13, '"€"#,##0.00', x => x.v && isEuro(x.v) ? invTotals(invDisp(x.v)).inc : null], ['CANCELLED INVOICES', 44, 0, x => (off[x.b.id] || []).join('; ')]],
     ['FFD9D9D9', ['BOOKED BY', 13, 0, x => x.b.by || (x.b.h ? 'Workbook' : null)], ['BOOKED ON', 17, DT, x => wall(x.b.at)], ['LAST CHANGED BY', 13, 0, x => x.b.mb], ['LAST CHANGED ON', 17, DT, x => wall(x.b.ma)], ['CHANGE HISTORY', 70, 0, x => (hist[x.b.id] || []).join('\n').slice(0, 32000)], ['BOOKING ID', 20, 0, x => x.b.id], ['BLOCKED TIME', 50, 0, () => null],
       ['STATEMENT KEY', 30, 0, ({ b, n, L }) => ({ formula: `IF(${L.STATUS}${n}="Cancelled","",G${n}&"|"&Z${n}&"|"&AH${n}&"|"&${L['PAID BY']}${n})`, result: can(b) ? '' : skey(b) })]]];
   const skey = b => [b.cl, invNo(b), b.rn, b.m].join('|'), K = [...base.map(c => ['FF83CAEB', c]), ...more.flatMap(([f, ...cs]) => cs.map(c => [f, c]))], L = {}; K.forEach(([, c], i) => L[c[0]] = colL(i + 1));
@@ -212,14 +212,19 @@ const onAid = (b, c) => !/private|foreign/i.test(b.rt || '') && !!(c.ma || c.mp 
 const sessOf = bs => bs.filter(b => !b.f).sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : a.cl.localeCompare(b.cl)).map(b => { const c = clientBy(b.cl) || {}, m = onAid(b, c); return { d: b.d, p: b.cl, py: b.py || '', by: b.by || '', ma: m ? c.ma || '' : 'Not applicable', mp: m ? c.mp || '' : '', mn: m ? c.mn || '' : '' }; });
 const sess = v => v.sd || sessOf(invBooks(v));
 const SH = ['DATE', 'PATIENT', 'PHYSIO', 'BOOKED BY', 'MEDICAL AID', 'PLAN', 'MEDICAL AID NO'], sRow = x => [dmy(x.d), x.p, x.py || '–', x.by || '–', x.ma || '–', x.mp || '–', x.mn || '–'];
+/* A Euro invoice: the records stay in rand, and the invoice shows each price in Euro, at the exchange rate or as typed. */
+const isEuro = v => /euro/i.test(v.cur || '') && num(v.fx) > 0, curF = v => isEuro(v) ? n => money(n).replace('R', '€') : money;
+const invDisp = v => isEuro(v) ? { ...v, ln: v.ln.map(l => ({ ...l, r: l.e ?? r2(l.r / v.fx) })) } : v;
+const fxNote = v => isEuro(v) && v.vt === 'S' ? (t => `Rand value at R${v.fx} to €1: excl VAT ${money(t.ex)}, VAT ${money(t.vat)}, incl VAT ${money(t.inc)}`)(invTotals(v)) : '';
 const LOGO = { A: 'logo.png', V: 'logo-vital.png' };
 function invoiceHTML(v) {
+  const fx = fxNote(v), money = curF(v); v = invDisp(v);
   const ty = v.ty || 'V', L = letter(ty), T = invTotals(v), box = (h, rows) => `<div class="ih">${h}</div>${rows.map(r => `<div class="ic">${esc(r) || '&nbsp;'}</div>`).join('')}`;
   return `<div class="paper"><div class="ilogo ${ty}"><img src="${LOGO[ty]}" alt="${ty === 'V' ? 'Vital Recovery' : TYN.A}"></div>${v.st === 'x' ? '<div class="void">CANCELLED</div>' : ''}
   <div class="i2"><div>${L.left.map(x => `<b>${esc(x)}</b>`).join('')}</div><div>${L.right.map(x => `<b>${esc(x)}</b>`).join('')}</div></div>
   <div class="i2"><div>${box('DELIVERED TO:', v.dl)}${box('INVOICED TO:', v.il)}<div class="ivn"><span>CUSTOMER VAT NUMBER:</span><b>${esc(v.vn)}</b></div></div>
   <div class="i22"><div>${box('INVOICE #:', [v.no])}</div><div>${box('DATE:', [dmy(v.d)])}</div><div>${box('VAT APPLIED:', [vatLabel(v)])}</div><div>${box('CURRENCY:', [v.cur])}</div></div></div>
-  <div class="scroll"><table class="it"><thead><tr><th>PATIENT<th>DESCRIPTION<th>QTY<th>SESSIONS<th>VAT<th>AMOUNT EXCL VAT<th>AMOUNT INCL VAT</tr></thead><tbody>${invLines(v).map(l => `<tr><td>${esc(l.p)}<td>${esc(l.ds)}<td>${l.q}<td>${money(l.r)}<td>${money(l.vat)}<td>${money(l.ex)}<td>${money(l.inc)}</tr>`).join('')}</tbody><tfoot><tr><td colspan="4">TOTAL<td>${money(T.vat)}<td>${money(T.ex)}<td>${money(T.inc)}</tr></tfoot></table></div>
+  <div class="scroll"><table class="it"><thead><tr><th>PATIENT<th>DESCRIPTION<th>QTY<th>SESSIONS<th>VAT<th>AMOUNT EXCL VAT<th>AMOUNT INCL VAT</tr></thead><tbody>${invLines(v).map(l => `<tr><td>${esc(l.p)}<td>${esc(l.ds)}<td>${l.q}<td>${money(l.r)}<td>${money(l.vat)}<td>${money(l.ex)}<td>${money(l.inc)}</tr>`).join('')}</tbody><tfoot><tr><td colspan="4">TOTAL<td>${money(T.vat)}<td>${money(T.ex)}<td>${money(T.inc)}</tr></tfoot></table></div>${fx ? `<p class="fxn">${fx}</p>` : ''}
   <div class="scroll"><table class="sdt"><thead><tr>${SH.map(h => `<th>${h}`).join('')}</tr></thead><tbody>${sess(v).map(x => `<tr>${sRow(x).map(t => `<td>${esc(t)}`).join('')}</tr>`).join('')}</tbody></table></div>
   <div class="ibank"><b>BANKING DETAILS:</b>${L.bank.map(x => `<div>${esc(x)}</div>`).join('')}</div>
   <div class="ifoot"><div>${esc(L.foot[0])}</div><div class="${ty === 'V' ? 'y' : 'yb'}">${esc(L.foot[1])}</div><div>${esc(L.foot[2])}</div></div></div>`;
@@ -236,6 +241,7 @@ async function pdfDoc(ty = 'A') {
 }
 const PE = [15, 71, 97], OR = [192, 79, 21], WH = [255, 255, 255];
 async function invoicePDF(v, print) {
+  const fx = fxNote(v), money = curF(v); v = invDisp(v);
   const ty = v.ty || 'V', { p, logo, T, F, B } = await pdfDoc(ty), L = letter(ty), x0 = 15, x1 = 195, mid = 110.5, H = 4.5;
   logo(x0, ty === 'V' ? 14 : 11, ty === 'V' ? 27 : 31);
   L.left.forEach((s, i) => T(s, x0, 48 + i * H, { b: 1 })); L.right.forEach((s, i) => T(s, mid, 48 + i * H, { b: 1 }));
@@ -258,7 +264,7 @@ async function invoicePDF(v, print) {
     if (l) { T(l.p, 16, yy, { w: 41 }); T(l.ds, 59, yy, { w: 39 }); T(l.q, 104, yy, { a: 'center' }); R(money(l.r), 3, yy, { w: 17 }); R(money(l.vat), 4, yy, { b: 1, w: 18 }); R(money(l.ex), 5, yy, { b: 1 }); R(money(l.inc), 6, yy, { b: 1 }); } y += 5.8;
   });
   if (y > 270) { p.addPage(); y = 15; }
-  const t = invTotals(v); F(OR, x0, y, 180, 6); T('TOTAL', 16, y + 4.4, { b: 1, s: 12, c: WH }); [[4, t.vat], [5, t.ex], [6, t.inc]].forEach(([i, a]) => R(money(a), i, y + 4.2, { b: 1, c: WH, s: 9.5 })); y += 10;
+  const t = invTotals(v); F(OR, x0, y, 180, 6); T('TOTAL', 16, y + 4.4, { b: 1, s: 12, c: WH }); [[4, t.vat], [5, t.ex], [6, t.inc]].forEach(([i, a]) => R(money(a), i, y + 4.2, { b: 1, c: WH, s: 9.5 })); y += 10; if (fx) { T(fx, 194, y, { s: 8, a: 'right' }); y += 4; }
   const D = [15, 32, 65, 84, 103, 144, 171, 195], dh = () => { F([226, 236, 241], x0, y, 180, 5.5); SH.forEach((h, i) => T(h, D[i] + 1, y + 3.8, { b: 1, s: 7.5, c: PE, w: D[i + 1] - D[i] - 2 })); y += 5.5; }; dh();
   sess(v).forEach(x => { if (y > 278) { p.addPage(); y = 15; dh(); } sRow(x).forEach((s, i) => { B(D[i], y, D[i + 1] - D[i], 5); T(s, D[i] + 1, y + 3.5, { s: 8, w: D[i + 1] - D[i] - 2 }); }); y += 5; });
   y += 7; if (y > 245) { p.addPage(); y = 18; }
@@ -270,6 +276,7 @@ async function invoicePDF(v, print) {
 const XL = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const logoBuf = async ty => (await fetch(LOGO[ty])).arrayBuffer();
 async function invoiceXLSX(v) {
+  const fx = fxNote(v), NF = isEuro(v) ? '"€"#,##0.00' : '"R"#,##0.00'; v = invDisp(v);
   await lib('exceljs.min.js'); const wb = new ExcelJS.Workbook(), ty = v.ty || 'V', ws = wb.addWorksheet(ty === 'V' ? 'VITAL Invoice' : 'Anita VAT Invoice', { views: [{ showGridLines: false }] }), L = letter(ty);
   wb.calcProperties = { fullCalcOnLoad: true };
   ws.columns = [4.3, 28.9, 27, 6.6, 12.1, 13.5, 13.5, 14].map(width => ({ width })); const f = (s = 10, b = true, c) => ({ name: 'Calibri', size: s, bold: b, ...(c ? { color: { argb: c } } : {}) }), W = 'FFFFFFFF';
@@ -284,12 +291,13 @@ async function invoiceXLSX(v) {
   set('B' + n, 'CUSTOMER VAT NUMBER:', f(12, true, W), { bg: ORANGE }); set('C' + n, v.vn, f(), { b: 1, a: 'left' }); e2(n, vatLabel(v), 0, 'center'); set('H' + n, v.cur, f(), { b: 1, a: 'right' });
   n += 2; ws.getRow(n).height = 31.5; ['PATIENT', 'DESCRIPTION', 'QTY', 'SESSIONS', 'VAT', 'AMOUNT EXCL VAT', 'AMOUNT INCL VAT'].forEach((s, i) => set('BCDEFGH'[i] + n, s, f(10, true, W), { bg: PETROL, wr: 1, a: i > 2 ? 'right' : i === 2 ? 'center' : 'left' }));
   const a = n + 1; invLines(v).forEach(l => {
-    n++; ws.getRow(n).height = 20; const k = v.vt === 'S' ? v.vr : 0, nf = '"R"#,##0.00';
+    n++; ws.getRow(n).height = 20; const k = v.vt === 'S' ? v.vr : 0, nf = NF;
     set('B' + n, l.p, f(10, false), { b: 1 }); set('C' + n, l.ds, f(10, false), { b: 1 }); set('D' + n, l.q, f(10, false), { b: 1, a: 'center' }); set('E' + n, l.r, f(10, false), { b: 1, nf });
     set('H' + n, { formula: `ROUND(D${n}*E${n},2)`, result: l.inc }, f(), { b: 1, nf }); set('F' + n, { formula: `ROUND(H${n}*${k}/${100 + k},2)`, result: l.vat }, f(), { b: 1, nf }); set('G' + n, { formula: `H${n}-F${n}`, result: l.ex }, f(), { b: 1, nf });
   });
   const z = n++, t = invTotals(v); ws.getRow(n).height = 20; 'BCDEFGH'.split('').forEach(c => set(c + n, c === 'B' ? 'TOTAL' : null, f(c === 'B' ? 14 : 10, true, W), { bg: ORANGE }));
-  [['F', t.vat], ['G', t.ex], ['H', t.inc]].forEach(([c, r]) => { const k = ws.getCell(c + n); k.value = { formula: `SUM(${c}${a}:${c}${z})`, result: r }; k.numFmt = '"R"#,##0.00'; });
+  [['F', t.vat], ['G', t.ex], ['H', t.inc]].forEach(([c, r]) => { const k = ws.getCell(c + n); k.value = { formula: `SUM(${c}${a}:${c}${z})`, result: r }; k.numFmt = NF; });
+  if (fx) { n++; ws.mergeCells(`B${n}:H${n}`); set('B' + n, fx, f(8, false), { a: 'right' }); }
   n += 2; const dr = (c, s, h) => { ws.mergeCells(`D${n}:E${n}`); ['B', 'C', 'D', 'F', 'G', 'H'].forEach((k, i) => set(k + n, s[i], f(9, h, h ? PETROL : undefined), { b: 1, a: 'left', ...(h ? { bg: 'FFE2ECF1' } : {}) })); };
   dr(0, ['PATIENT AND DATE', 'MEDICAL AID', 'PLAN', 'MEDICAL AID NO', 'PHYSIO', 'BOOKED BY'], true); sess(v).forEach(x => { n++; const r = sRow(x); dr(0, [r[1] + ', ' + r[0], r[4], r[5], r[6], r[2], r[3]], false); });
   n += 2; set('H' + n, 'BANKING DETAILS:', f(11), { a: 'right' }); L.bank.forEach(s => set('H' + ++n, s, f(9, false), { a: 'right' })); n++;
@@ -311,7 +319,8 @@ function statement(name, from, to, open, ty = '') {
   const bf = r2(all.filter(b => from && b.d < from).reduce((t, b) => t + out(b), 0));
   let rows = all.filter(b => !from || b.d >= from); if (open) rows = rows.filter(b => Math.abs(out(b)) > .005);
   const sum = f => r2(rows.reduce((t, b) => t + f(b), 0));
-  return { name, ty, from, to: to || today(), rows, bf, pay: sum(due), pd: sum(b => num(b.pd)), out: sum(out), bal: r2(bf + sum(out)), age: ageOf(all, to), multi: mem.size > 1, c: clientBy(name) || {}, open };
+  const two = !ty && letter('A').bank.join('|') !== letter('V').bank.join('|'), byT = two ? ['A', 'V'].map(t => [t, r2(all.filter(b => typeOf(b) === t).reduce((x, b) => x + out(b), 0))]) : null;
+  return { name, ty, byT, from, to: to || today(), rows, bf, pay: sum(due), pd: sum(b => num(b.pd)), out: sum(out), bal: r2(bf + sum(out)), age: ageOf(all, to), multi: mem.size > 1, c: clientBy(name) || {}, open };
 }
 const desc = b => b.f ? 'International transfer fee' : b.l.map(l => (l.n || COL[l.c][2].replace('Physiotherapy services', 'Physio').replace(' (oxygen)', '')) + (l.q > 1 ? ' x' + l.q : '')).join(', ') + (b.co ? ' (combo)' : '') || b.cc || 'Session';
 /* What makes up one transaction: services, any price adjustment, the payment and what is left. */
@@ -353,9 +362,10 @@ async function statementPDF(s, print) {
   const row = (c, o = {}) => { if (y > 272) { p.addPage(); y = 15; head(); } c.forEach((x, i) => i < 6 ? (s.multi || i !== 1) && T(x, C[i] + 1, y + 3.7, { s: 8, w: C[i + 1] - C[i] - 2, ...o }) : R(x, i, y + 3.7, o)); p.setDrawColor(200); p.setLineWidth(.1); p.line(15, y + 5, 195, y + 5); y += 5; };
   if (s.bf) row([dmy(s.from), '', 'Balance brought forward', '', '', '', '', '', money(s.bf)], { b: 1 });
   s.rows.forEach(b => { row([dmy(b.d), b.cl, desc(b), b.py, invNo(b), [b.m, b.rn, b.rd && dmy(b.rd)].filter(Boolean).join(' '), money(due(b)), money(num(b.pd)), money(out(b))], V.sdt ? { c: [29, 78, 160] } : {}); spots.push([b.id, p.getNumberOfPages(), y - 5]); });
-  if (y > 245) { p.addPage(); y = 15; } F(OR, 15, y, 180, 6.5); T('TOTAL DUE', 16, y + 4.6, { b: 1, s: 11, c: WH }); R(money(s.pay), 6, y + 4.5, { b: 1, c: WH, s: 9 }); R(money(s.pd), 7, y + 4.5, { b: 1, c: WH, s: 9 }); R(money(s.bal), 8, y + 4.5, { b: 1, c: WH, s: 9 }); y += 12;
+  if (y > (s.byT ? 215 : 245)) { p.addPage(); y = 15; } F(OR, 15, y, 180, 6.5); T('TOTAL DUE', 16, y + 4.6, { b: 1, s: 11, c: WH }); R(money(s.pay), 6, y + 4.5, { b: 1, c: WH, s: 9 }); R(money(s.pd), 7, y + 4.5, { b: 1, c: WH, s: 9 }); R(money(s.bal), 8, y + 4.5, { b: 1, c: WH, s: 9 }); y += 12;
   AG.forEach((h, i) => { F([226, 236, 241], 15 + i * 27, y, 26.5, 5); T(h, 28 + i * 27, y + 3.6, { b: 1, s: 8, a: 'center' }); B(15 + i * 27, y + 5, 26.5, 5.5); T(money(s.age[i]), 28 + i * 27, y + 8.8, { a: 'center' }); });
-  T('BANKING DETAILS:', 194, y + 3, { b: 1, s: 10, a: 'right' }); L.bank.forEach((x, i) => T(x, 194, y + 7.5 + i * 4.3, { s: 8.5, a: 'right' })); y += 31; T(L.foot[0].replace('invoice', 'statement'), 105, y, { s: 7.5, a: 'center' }); T(L.foot[1], 105, y + 4, { b: 1, s: 7.5, a: 'center' });
+  if (s.byT) { y += 17; s.byT.forEach(([t, a], i) => { const x = 15 + i * 92; F(PE, x, y, 88, 5.5); T(`${TYN[t]}: ${money(a)}`, x + 1.5, y + 4, { b: 1, s: 9.5, c: WH }); T('Banking details', x + 1.5, y + 10, { b: 1, s: 9 }); letter(t).bank.forEach((b, j) => T(b, x + 1.5, y + 14.3 + j * 4.3, { s: 8.5, w: 85 })); }); y += 38; }
+  else { T('BANKING DETAILS:', 194, y + 3, { b: 1, s: 10, a: 'right' }); L.bank.forEach((x, i) => T(x, 194, y + 7.5 + i * 4.3, { s: 8.5, a: 'right' })); y += 31; } T(L.foot[0].replace('invoice', 'statement'), 105, y, { s: 7.5, a: 'center' }); T(L.foot[1], 105, y + 4, { b: 1, s: 7.5, a: 'center' });
   if (V.sdt && s.rows.length) {                                              // every row of the statement jumps to its detail
     p.addPage(); T('TRANSACTION DETAIL', 15, 20, { b: 1, s: 14, c: PE }); T(`${s.name}, ${s.from ? dmy(s.from) : 'all sessions'} to ${dmy(s.to)}`, 195, 20, { s: 9, a: 'right', w: 110 });
     const at = drawDetail(X, s.rows, 26), last = p.getNumberOfPages(); spots.forEach(([id, pg, yy]) => { p.setPage(pg); p.link(15, yy, 180, 5, { pageNumber: at[id].pg, magFactor: 'XYZ', zoom: 0, top: at[id].y }); }); p.setPage(last);
@@ -370,7 +380,7 @@ async function statementXLSX(s) {
   const a = ws.rowCount + 1, U = d => d ? new Date(d + 'T00:00:00Z') : null; if (s.bf) ws.addRow([U(s.from), null, 'Balance brought forward', ...Array(11).fill(null), s.bf]);
   s.rows.forEach(b => { const n = ws.rowCount + 1; ws.addRow([U(b.d), b.cl, desc(b), b.py || null, invNo(b) || null, b.rn || null, ...METHODS.map(m => b.m === m ? 'Yes' : null), U(b.rd), due(b), num(b.pd), { formula: `M${n}-N${n}`, result: out(b) }]); });
   const z = Math.max(a, ws.rowCount), t = ws.addRow(['Grand Total', ...Array(11).fill(null), ...[['M', s.pay], ['N', s.pd], ['O', s.bal]].map(([c, result]) => ({ formula: `SUM(${c}${a}:${c}${z})`, result }))]); for (let i = 1; i < 16; i++) { t.getCell(i).font = { bold: true, color: { argb: 'FFFFFFFF' } }; t.getCell(i).fill = fill(ORANGE); }
-  ws.addRow([]); const ah = ws.addRow([null, ...AG]), av = ws.addRow([null, ...s.age]); ah.font = { bold: true }; av.eachCell(c => c.numFmt = R0); ws.addRow([]); ['BANKING DETAILS:', ...L.bank].forEach((x, i) => ws.addRow([x]).font = { bold: !i });
+  ws.addRow([]); const ah = ws.addRow([null, ...AG]), av = ws.addRow([null, ...s.age]); ah.font = { bold: true }; av.eachCell(c => c.numFmt = R0); ws.addRow([]); (s.byT ? s.byT : [['', 0]]).forEach(([t, a]) => ['BANKING DETAILS' + (t ? ` ${TYN[t].toUpperCase()}, balance ${money(a)}` : '') + ':', ...(t ? letter(t) : letter(s.ty || 'A')).bank].forEach((x, i) => ws.addRow([x]).font = { bold: !i }));
   for (let r = a; r <= z + 1; r++) { [1, 12].forEach(c => ws.getCell(r, c).numFmt = 'dd/mm/yyyy'); [13, 14, 15].forEach(c => ws.getCell(r, c).numFmt = R0); }
   ws.pageSetup = { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, printArea: `A1:O${ws.rowCount}`, margins: { left: .315, right: .315, top: .354, bottom: .354, header: .315, footer: .315 } };
   if (s.rows.length) {                                                       // second sheet with the detail; client names link to it and back

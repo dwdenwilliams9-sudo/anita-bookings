@@ -91,8 +91,10 @@ const commCfg = () => cfg('comm', { r: {} });
 const commPct = (py, d) => { const l = [...(commCfg().r[py] || [])].sort((a, b) => a.m < b.m ? -1 : 1), m = d.slice(0, 7); return l.length ? num((l.filter(x => x.m <= m).pop() || l[0]).p) : 0; };
 /* Kept unrounded per session and rounded on the total, so that a month agrees with the same sum done by hand. */
 const r6 = n => Math.round(n * 1e6) / 1e6;
+/* The physio services of a booking, after their share of a combo price and the cash discount. Recovery services (HBOT, sauna, boots, ice bath, towel) earn no commission, also when a physio is on the booking. */
+const phNet = b => { if (b.st === 'x' || b.f || !b.l.some(isPh)) return 0; const s = lineSum(b), p = s ? num(b.pay) * lineSum({ l: b.l.filter(isPh) }) / s : num(b.pay); return Math.max(0, r6(p - num(b.dc))); };
 /* Billed excluding VAT: as on the invoice, or at the client's usual VAT treatment until it is invoiced. Zero rated has no VAT to take off. */
-const exVat = b => { const v = invOf(b), z = v ? v.vt !== 'S' : (clientBy(b.cl) || {}).vt === 'Z', r = v && !z ? num(v.vr) : vatRate(), a = due(b); return z ? a : r6(a * 100 / (100 + r)); };
+const exVat = b => { const v = invOf(b), z = v ? v.vt !== 'S' : (clientBy(b.cl) || {}).vt === 'Z', r = v && !z ? num(v.vr) : vatRate(), a = phNet(b); return z ? a : r6(a * 100 / (100 + r)); };
 const comm = b => b.py && !b.f ? r6(exVat(b) * commPct(b.py, b.d) / 100) : 0;
 const lineSum = b => r2(b.l.reduce((t, l) => t + l.q * l.r, 0));
 const net = b => r2(num(b.pay) - num(b.dc));                      // pay = the price, dc = settlement discount given
@@ -135,7 +137,7 @@ function auditOf(k, o, r, act) {
     return A(num(o.pd) !== num(r.pd) ? (num(r.pd) > num(o.pd) ? 'Marked as paid' : 'Marked as not paid') : (o.inv || '') !== (r.inv || '') ? (r.inv ? 'Invoiced' : 'Removed from invoice') : 'Booking changed', ch.join('; '), at);
   }
   if (k === 'c') return A(r.x ? 'Client deleted' : o ? 'Client changed' : 'Client added', o && !r.x ? Object.entries({ n: 'name', no: 'client number', ph: 'phone', em: 'email', vn: 'VAT number', cty: 'client type', rt: 'rate type', g: 'group', gn: 'group number', vt: 'VAT treatment', ma: 'medical aid', mp: 'medical aid plan', mn: 'medical aid number', a: 'address' }).filter(([f]) => String(o[f] || '').replace(/,/g, '') !== String(r[f] || '').replace(/,/g, '')).map(([f, n]) => f === 'n' ? `name ${o.n} to ${r.n}` : n).join(', ') : '', { cl: r.n });
-  if (k === 'i') return A(r.st === 'x' ? 'Invoice cancelled' : o ? 'Invoice discount updated' : 'Invoice issued', `${r.no}, ${o && r.st !== 'x' ? `settlement discount ${money(r2(Object.values(r.dcs || {}).reduce((t, x) => t + x, 0)))}, now ` : ''}${money(invTotals(r).inc)} incl. VAT, ${vatLabel(r)}`, { cl: r.bt, d: r.d });
+  if (k === 'i') return A(r.st === 'x' ? 'Invoice cancelled' : o ? 'Invoice discount updated' : 'Invoice issued', `${r.no}, ${o && r.st !== 'x' ? `settlement discount ${money(r2(Object.values(r.dcs || {}).reduce((t, x) => t + x, 0)))}, now ` : ''}${money(invTotals(r).inc)} incl. VAT, ${vatLabel(r)}${isEuro(r) ? `, in Euro at R${r.fx}: ${curF(r)(invTotals(invDisp(r)).inc)}` : ''}`, { cl: r.bt, d: r.d });
   if (r.id.startsWith('k-')) return A(r.x ? 'Blocked time removed' : o ? 'Blocked time changed' : 'Time blocked', blkText(r.v), { d: r.v.d, t: r.v.ad ? '' : r.v.t, py: r.v.py || 'All physios' });
   if (r.id === 'mail') return A('Statement email setup changed', `automatic ${r.v.on ? 'on' : 'off'}`);
   if (r.id === 'comm') return A('Commission changed', Object.entries((r.v || {}).r || {}).map(([n, l]) => [n, (o && o.v && o.v.r[n]) || [], l]).filter(([, a, l]) => JSON.stringify(a) !== JSON.stringify(l)).map(([n, , l]) => `${n} ${l[l.length - 1].p}% from ${l[l.length - 1].m}`).join(', '));
@@ -316,7 +318,10 @@ function githubStore() {
     },
     async create(raw) { key = await imp(raw); self.raw = raw; state('Saved on this device'); },
     begin() { if (started) return; started = true; self.sync(); setInterval(() => document.visibilityState === 'visible' && self.sync(), 30000); addEventListener('online', () => self.sync()); },
-    async takeSetup(text) { const o = JSON.parse(text); if (o.app !== 'anita-setup' || !o.box || o.box.v !== 2) throw Error('That is not a setup file from this app.'); const was = await idb('readonly', s => s.get('box')); if (was && !(await idb('readonly', s => s.get('prev')))) await idb('readwrite', s => s.put(was, 'prev')); await idb('readwrite', s => s.put(JSON.stringify(o.box), 'box')); Object.keys(S.g).filter(i => i.startsWith('u-')).forEach(i => delete S.g[i]); self.old = false; },
+    async takeSetup(text) { const o = JSON.parse(text); if (!['anita-setup', 'anita-offline'].includes(o.app) || !o.box || o.box.v !== 2) throw Error('That is not a setup file or offline file from this app.'); const was = await idb('readonly', s => s.get('box')); if (was && !(await idb('readonly', s => s.get('prev')))) await idb('readwrite', s => s.put(was, 'prev')); await idb('readwrite', s => s.put(JSON.stringify(o.box), 'box')); Object.keys(S.g).filter(i => i.startsWith('u-')).forEach(i => delete S.g[i]); self.old = false; },
+    /* The offline file: everything on this device, encrypted like the shared records. It opens only in this practice's app. */
+    async offlineFile() { await writeLocal(); return JSON.stringify({ app: 'anita-offline', by: U ? U.n : '', at: Date.now(), box: JSON.parse(await idb('readonly', s => s.get('box'))) }); },
+    async openOffline(text) { let o; try { o = JSON.parse(text); } catch { o = {}; } if (!['anita-setup', 'anita-offline'].includes(o.app) || !o.box || o.box.v !== 2) throw Error('That is not an offline file from this app.'); try { return await unseal(o.box, key); } catch { throw Error('This file belongs to a different setup of the app, so it was not loaded.'); } },
     async setupFile() { await writeLocal(); return JSON.stringify({ app: 'anita-setup', box: JSON.parse(await idb('readonly', s => s.get('box'))) }); },
     save() { if (held) return; state('Saving…'); clearTimeout(tSave); tSave = setTimeout(self.flush, 250); clearTimeout(tSync); tSync = setTimeout(() => self.sync(), 2500); },
     async flush() { if (!key) return; try { await writeLocal(); state(dev.repo ? 'Saved here, sync waiting' : 'Saved on this device'); } catch (e) { state('Not saved on this device: ' + e.message, 1); } },
