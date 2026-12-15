@@ -86,10 +86,14 @@ const clients = () => live('c').sort((a, b) => a.n.localeCompare(b.n, undefined,
 const clientBy = n => { const k = key(n), f = fold(n), l = live('c'); return k ? l.find(c => key(c.n) === k) || (f && l.find(c => fold(c.n) === f)) || undefined : undefined; };
 /* Clients already listed whose name looks like the typed one: same first name, or a spelling slip. */
 function similar(n) { const f = fold(n), a = f.split(' ')[0]; if (f.length < 2) return []; return clients().filter(c => { const g = fold(c.n); return g !== f && (g.split(' ')[0] === a || g.startsWith(f) || (f.length > 3 && lev(f, g) <= (f.length > 6 ? 2 : 1))); }).slice(0, 12); }
-/* Commission: a percentage per physio, of the month's total. v = { base: 'pay' or 'pd', r: { name: [{ m: 'YYYY-MM', p }] } }; a new percentage counts from its month, so earlier months keep theirs. The first one also covers the months before it. */
-const commCfg = () => cfg('comm', { base: 'pay', r: {} });
+/* Commission: a percentage per physio, of the month's total billed excluding VAT. v = { r: { name: [{ m: 'YYYY-MM', p }] } }; a new percentage counts from its month, so earlier months keep theirs. The first one also covers the months before it. */
+const commCfg = () => cfg('comm', { r: {} });
 const commPct = (py, d) => { const l = [...(commCfg().r[py] || [])].sort((a, b) => a.m < b.m ? -1 : 1), m = d.slice(0, 7); return l.length ? num((l.filter(x => x.m <= m).pop() || l[0]).p) : 0; };
-const comm = b => b.py && !b.f ? r2((commCfg().base === 'pd' ? b.st === 'x' ? 0 : num(b.pd) : due(b)) * commPct(b.py, b.d) / 100) : 0;
+/* Kept unrounded per session and rounded on the total, so that a month agrees with the same sum done by hand. */
+const r6 = n => Math.round(n * 1e6) / 1e6;
+/* Billed excluding VAT: as on the invoice, or at the client's usual VAT treatment until it is invoiced. Zero rated has no VAT to take off. */
+const exVat = b => { const v = invOf(b), z = v ? v.vt === 'Z' : (clientBy(b.cl) || {}).vt === 'Z', r = v && !z ? num(v.vr) : vatRate(), a = due(b); return z ? a : r6(a * 100 / (100 + r)); };
+const comm = b => b.py && !b.f ? r6(exVat(b) * commPct(b.py, b.d) / 100) : 0;
 const lineSum = b => r2(b.l.reduce((t, l) => t + l.q * l.r, 0));
 const net = b => r2(num(b.pay) - num(b.dc));                      // pay = the price, dc = settlement discount given
 const due = b => b.st === 'x' ? 0 : net(b);
@@ -133,7 +137,7 @@ function auditOf(k, o, r, act) {
   if (k === 'c') return A(r.x ? 'Client deleted' : o ? 'Client changed' : 'Client added', o && !r.x ? Object.entries({ n: 'name', no: 'client number', ph: 'phone', em: 'email', vn: 'VAT number', ct: 'client type', rt: 'rate type', g: 'group', gn: 'group number', vt: 'VAT treatment', ma: 'medical aid', mp: 'medical aid plan', mn: 'medical aid number', a: 'address' }).filter(([f]) => String(o[f] || '').replace(/,/g, '') !== String(r[f] || '').replace(/,/g, '')).map(([f, n]) => f === 'n' ? `name ${o.n} to ${r.n}` : n).join(', ') : '', { cl: r.n });
   if (k === 'i') return A(r.st === 'x' ? 'Invoice cancelled' : o ? 'Invoice discount updated' : 'Invoice issued', `${r.no}, ${o && r.st !== 'x' ? `settlement discount ${money(r2(Object.values(r.dcs || {}).reduce((t, x) => t + x, 0)))}, now ` : ''}${money(invTotals(r).inc)} incl. VAT, ${vatLabel(r)}`, { cl: r.bt, d: r.d });
   if (r.id.startsWith('k-')) return A(r.x ? 'Blocked time removed' : o ? 'Blocked time changed' : 'Time blocked', blkText(r.v), { d: r.v.d, t: r.v.ad ? '' : r.v.t, py: r.v.py || 'All physios' });
-  if (r.id === 'comm') return A('Commission changed', Object.entries((r.v || {}).r || {}).map(([n, l]) => [n, (o && o.v && o.v.r[n]) || [], l]).filter(([, a, l]) => JSON.stringify(a) !== JSON.stringify(l)).map(([n, , l]) => `${n} ${l[l.length - 1].p}% from ${l[l.length - 1].m}`).concat(!o || o.v.base !== r.v.base ? [`calculated on ${r.v.base === 'pd' ? 'amounts paid' : 'total to pay'}`] : []).join(', '));
+  if (r.id === 'comm') return A('Commission changed', Object.entries((r.v || {}).r || {}).map(([n, l]) => [n, (o && o.v && o.v.r[n]) || [], l]).filter(([, a, l]) => JSON.stringify(a) !== JSON.stringify(l)).map(([n, , l]) => `${n} ${l[l.length - 1].p}% from ${l[l.length - 1].m}`).join(', '));
   return A(act || { services: 'Rates changed', physios: 'Physio list changed', vat: 'VAT rate changed', hols: 'Extra holidays changed', invFrom: 'Invoice numbering changed', letter: 'Letterhead changed' }[r.id] || 'Setup changed', act && r.v ? r.v.n || '' : '');
 }
 function audit(list) { const ts = Date.now(), p = iso(new Date()).replace(/-/g, ''), l = [].concat(list).map(x => ({ id: p + '-' + uid(), ts, u: ts, by: U ? U.n : '', cl: '', d: '', t: '', py: '', det: '', ref: '', ...x })); l.forEach(r => S.a[r.id] = r); store.save('a', l); }
