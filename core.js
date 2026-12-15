@@ -92,7 +92,7 @@ const commPct = (py, d) => { const l = [...(commCfg().r[py] || [])].sort((a, b) 
 /* Kept unrounded per session and rounded on the total, so that a month agrees with the same sum done by hand. */
 const r6 = n => Math.round(n * 1e6) / 1e6;
 /* Billed excluding VAT: as on the invoice, or at the client's usual VAT treatment until it is invoiced. Zero rated has no VAT to take off. */
-const exVat = b => { const v = invOf(b), z = v ? v.vt === 'Z' : (clientBy(b.cl) || {}).vt === 'Z', r = v && !z ? num(v.vr) : vatRate(), a = due(b); return z ? a : r6(a * 100 / (100 + r)); };
+const exVat = b => { const v = invOf(b), z = v ? v.vt !== 'S' : (clientBy(b.cl) || {}).vt === 'Z', r = v && !z ? num(v.vr) : vatRate(), a = due(b); return z ? a : r6(a * 100 / (100 + r)); };
 const comm = b => b.py && !b.f ? r6(exVat(b) * commPct(b.py, b.d) / 100) : 0;
 const lineSum = b => r2(b.l.reduce((t, l) => t + l.q * l.r, 0));
 const net = b => r2(num(b.pay) - num(b.dc));                      // pay = the price, dc = settlement discount given
@@ -134,12 +134,12 @@ function auditOf(k, o, r, act) {
     if (!ch.length) return [];
     return A(num(o.pd) !== num(r.pd) ? (num(r.pd) > num(o.pd) ? 'Marked as paid' : 'Marked as not paid') : (o.inv || '') !== (r.inv || '') ? (r.inv ? 'Invoiced' : 'Removed from invoice') : 'Booking changed', ch.join('; '), at);
   }
-  if (k === 'c') return A(r.x ? 'Client deleted' : o ? 'Client changed' : 'Client added', o && !r.x ? Object.entries({ n: 'name', no: 'client number', ph: 'phone', em: 'email', vn: 'VAT number', ct: 'client type', rt: 'rate type', g: 'group', gn: 'group number', vt: 'VAT treatment', ma: 'medical aid', mp: 'medical aid plan', mn: 'medical aid number', a: 'address' }).filter(([f]) => String(o[f] || '').replace(/,/g, '') !== String(r[f] || '').replace(/,/g, '')).map(([f, n]) => f === 'n' ? `name ${o.n} to ${r.n}` : n).join(', ') : '', { cl: r.n });
+  if (k === 'c') return A(r.x ? 'Client deleted' : o ? 'Client changed' : 'Client added', o && !r.x ? Object.entries({ n: 'name', no: 'client number', ph: 'phone', em: 'email', vn: 'VAT number', cty: 'client type', rt: 'rate type', g: 'group', gn: 'group number', vt: 'VAT treatment', ma: 'medical aid', mp: 'medical aid plan', mn: 'medical aid number', a: 'address' }).filter(([f]) => String(o[f] || '').replace(/,/g, '') !== String(r[f] || '').replace(/,/g, '')).map(([f, n]) => f === 'n' ? `name ${o.n} to ${r.n}` : n).join(', ') : '', { cl: r.n });
   if (k === 'i') return A(r.st === 'x' ? 'Invoice cancelled' : o ? 'Invoice discount updated' : 'Invoice issued', `${r.no}, ${o && r.st !== 'x' ? `settlement discount ${money(r2(Object.values(r.dcs || {}).reduce((t, x) => t + x, 0)))}, now ` : ''}${money(invTotals(r).inc)} incl. VAT, ${vatLabel(r)}`, { cl: r.bt, d: r.d });
   if (r.id.startsWith('k-')) return A(r.x ? 'Blocked time removed' : o ? 'Blocked time changed' : 'Time blocked', blkText(r.v), { d: r.v.d, t: r.v.ad ? '' : r.v.t, py: r.v.py || 'All physios' });
   if (r.id === 'mail') return A('Statement email setup changed', `automatic ${r.v.on ? 'on' : 'off'}`);
   if (r.id === 'comm') return A('Commission changed', Object.entries((r.v || {}).r || {}).map(([n, l]) => [n, (o && o.v && o.v.r[n]) || [], l]).filter(([, a, l]) => JSON.stringify(a) !== JSON.stringify(l)).map(([n, , l]) => `${n} ${l[l.length - 1].p}% from ${l[l.length - 1].m}`).join(', '));
-  return A(act || { services: 'Rates changed', physios: 'Physio list changed', vat: 'VAT rate changed', hols: 'Extra holidays changed', invFrom: 'Invoice numbering changed', letter: 'Letterhead changed' }[r.id] || 'Setup changed', act && r.v ? r.v.n || '' : '');
+  return A(act || { services: 'Rates changed', physios: 'Physio list changed', vat: 'VAT rate changed', hols: 'Extra holidays changed', invFrom: 'Invoice numbering changed', letter: 'Vital letterhead changed', letterA: 'Anita van der Lingen letterhead changed' }[r.id] || 'Setup changed', act && r.v ? r.v.n || '' : '');
 }
 function audit(list) { const ts = Date.now(), p = iso(new Date()).replace(/-/g, ''), l = [].concat(list).map(x => ({ id: p + '-' + uid(), ts, u: ts, by: U ? U.n : '', cl: '', d: '', t: '', py: '', det: '', ref: '', ...x })); l.forEach(r => S.a[r.id] = r); store.save('a', l); }
 
@@ -147,13 +147,28 @@ function audit(list) { const ts = Date.now(), p = iso(new Date()).replace(/-/g, 
 let IX = null;                                            // booking id -> its live invoice, taken from the invoices themselves
 function invOf(b) { if (!IX) { IX = { by: {}, off: new Set() }; live('i').forEach(v => v.st === 'x' ? IX.off.add(v.no) : v.ids.forEach(i => IX.by[i] = v)); } return IX.by[b.id] || null; }
 const invNo = b => { const v = invOf(b); return v ? v.no : b.inv && !IX.off.has(b.inv) ? b.inv : ''; };
+/* Client type: A = Anita van der Lingen (the physio services), V = Vital (everything else), unless someone chose otherwise on the booking or the client. An issued invoice fixes it. */
+const TYN = { A: 'Anita van der Lingen', V: 'Vital' }, PHC = ['FN', 'FA', 'TC', 'EC', 'TS'], isPh = l => PHC.includes(l.c);
+const typeOf = b => { const v = invOf(b); return v ? v.ty || 'V' : b.ty || (docNo(b) ? 'V' : b.l.some(isPh) ? 'A' : 'V'); };
+const isMixed = b => b.l.some(isPh) && b.l.some(l => !isPh(l) && l.q * l.r);
+/* A booking with both kinds of service becomes two, so that each has its own invoice: the physio part keeps the physio and the start, the rest follows on. Price, discount and payment are shared out to the cent. */
+function splitB(b) {
+  if (b.f || b.h || b.tym || !isMixed(b) || docNo(b)) return [b];
+  const A = b.l.filter(isPh), V = b.l.filter(l => !isPh(l)), sA = lineSum({ l: A }), s = lineSum(b), pA = b.co ? r2(num(b.pay) * (s ? sA / s : 0)) : sA, pV = r2(num(b.pay) - pA), dA = Math.min(num(b.dc), pA), dV = r2(num(b.dc) - dA), full = num(b.pd) >= net(b) - .004;
+  const pdA = full ? r2(num(b.pd) - (pV - dV)) : Math.min(num(b.pd), r2(pA - dA)), pdV = r2(num(b.pd) - pdA), len = A.reduce((t, l) => t + l.q * ((services().find(x => x.id === l.s) || {}).d || 45), 0), mid = b.t ? t2m(b.t) + len : 0, end = b.t && b.e ? t2m(b.e) : 0, at = mid < 1380 && mid ? m2t(mid) : b.t;
+  const pay = (x, dc, pd) => ({ ...x, dc, pd, ...(pd ? {} : { m: '', rd: '', rn: '' }) });
+  return [pay({ ...b, l: A, pay: pA, co: b.co ? pA : null, ty: 'A', ct: TYN.A, ...(end > mid ? { e: at } : {}) }, dA, pdA), pay({ ...b, id: newId(b.d), l: V, pay: pV, co: b.co ? pV : null, ty: 'V', ct: TYN.V, py: '', t: at, e: at && end > mid ? b.e : at ? m2t(t2m(at) + 45) : '' }, dV, pdV)];
+}
 const vNum = s => { const m = /^V\s*0*(\d{1,7})\b/i.exec(s || ''); return m ? +m[1] : 0; };
 /* The workbook often has the V number in its Receipt column; such a session counts as invoiced too. */
 const docNo = b => invNo(b) || (b.h && vNum(b.rn) ? norm(b.rn) : '');
 const toInvoice = b => !docNo(b) && due(b) > 0;
 const usedInv = () => Math.max(0, ...Object.values(S.i).map(v => vNum(v.no)), ...Object.values(S.b).map(b => Math.max(vNum(b.inv), b.h ? vNum(b.rn) : 0)));
 const lastInv = () => Math.max(usedInv(), cfg('invFrom', 1) - 1);
-const nextInvNo = () => 'V' + String(lastInv() + 1).padStart(5, '0');
+/* Vital: one running series, V00261 and on. Anita van der Lingen: A, the invoice date and a number for that day, as on the template: A0708202601. */
+const aPre = d => 'A' + d.slice(8) + d.slice(5, 7) + d.slice(0, 4);
+const nextInvNo = (ty = 'V', d = today()) => ty === 'V' ? 'V' + String(lastInv() + 1).padStart(5, '0') : aPre(d) + String(1 + Math.max(0, ...[...Object.values(S.i).map(v => v.no), ...Object.values(S.b).map(b => b.inv)].filter(n => n && n.startsWith(aPre(d))).map(n => +n.slice(9) || 0))).padStart(2, '0');
+const invKey = no => { const m = /^A(\d\d)(\d\d)(\d{4})(\d+)$/.exec(no); return m ? 'A' + m[3] + m[2] + m[1] + m[4].padStart(4, '0') : 'V' + String(vNum(no)).padStart(9, '0') + no; };
 const holdAll = () => { const c = {}; KINDS.forEach(k => c[k] = { ...S[k] }); return () => { KINDS.forEach(k => S[k] = c[k]); IX = null; }; };
 
 /* ---------- one physio, one client at a time ---------- */

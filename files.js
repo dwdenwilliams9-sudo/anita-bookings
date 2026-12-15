@@ -27,7 +27,7 @@ async function readWorkbook(buf) {
   const seen = {};
   ds.eachRow((r, n) => {
     if (n === 1) return; const d = xD(at(r, 'DATE OF SESSION')), name = txt(at(r, 'CLIENT DESCRIPTION')); if (!name || (!d && !/no session/i.test(txt(at(r, 'RECORD TYPE'))))) return;
-    const A3 = [1, 2, 3].map(i => txt(at(r, 'CLIENT ADDRESS ' + i))), info = { ct: d ? '' : txt(at(r, 'CLIENT TYPE')), rt: txt(at(r, 'CLIENT RATE TYPE')), vt: /zero/i.test(txt(at(r, 'CLIENT USUAL VAT'))) ? 'Z' : '' };
+    const A3 = [1, 2, 3].map(i => txt(at(r, 'CLIENT ADDRESS ' + i))), tyT = s => /anita/i.test(s) ? 'A' : /^vital$/i.test(s) ? 'V' : '', info = { cty: tyT(txt(at(r, 'CLIENT USUAL TYPE'))), rt: txt(at(r, 'CLIENT RATE TYPE')), vt: /zero/i.test(txt(at(r, 'CLIENT USUAL VAT'))) ? 'Z' : '' };
     if (d) R.total++;
     const own = txt(at(r, 'BOOKING ID')), l = COLS.map(c => [c[0], num(at(r, c[1]))]).filter(x => x[1]).map(([c, a]) => ({ c, q: 1, r: a })), lines = /^workbook$/i.test(txt(at(r, 'BOOKED BY'))) ? l : readSvc(txt(at(r, 'SERVICES, SESSIONS AND RATES')), l);
     const sig = [d, key(name), ...l.map(x => x.c + x.r), num(at(r, 'Combo Amount')), num(at(r, 'Total to Pay'))].join('|'); seen[sig] = (seen[sig] || 0) + 1;
@@ -38,7 +38,7 @@ async function readWorkbook(buf) {
     if (S.b[id]) { R.skipped++; return; }
     const rawPay = at(r, 'Total to Pay'), dc = num(at(r, 'SETTLEMENT DISCOUNT')), pay = typeof rawPay === 'number' ? r2(rawPay + dc) : null, pd = num(at(r, 'Paid')), ca = at(r, 'Combo Amount'), tv = num(at(r, 'Total')), o = num(at(r, 'Total Outstanding'));
     const meth = ['Card', 'EFT', 'Cash', 'Vital'].find(m => norm(at(r, m))) || (norm(at(r, 'PAID BY MEDICAL AID')) ? 'Medical Aid' : ''), t = txt(at(r, 'START TIME')), e = txt(at(r, 'END TIME'));
-    const b = { id, d, t: /^\d\d:\d\d$/.test(t) ? t : '', e: /^\d\d:\d\d$/.test(e) ? e : '', py: txt(at(r, 'PHYSIO')), cl: c.n, ct: txt(at(r, 'CLIENT TYPE')), rt: txt(at(r, 'RATE TYPE')), l: lines, ...(dc ? { dc } : {}), co: num(ca) || null, cc: txt(at(r, 'Combo Comment')) || (typeof ca === 'string' ? norm(ca) : ''), pay, pd, m: meth, rd: xD(at(r, 'Date of Receipt')), rn: txt(at(r, 'Receipt Number')).replace(/^`$/, ''), inv: txt(at(r, 'Invoice Number')), st: key(at(r, 'STATUS')) === 'cancelled' ? 'x' : '', h: 1, xo: 0, row: n, by: txt(at(r, 'BOOKED BY')).replace(/^Workbook$/, ''), at: unwall(at(r, 'BOOKED ON')), mb: txt(at(r, 'LAST CHANGED BY')), ma: unwall(at(r, 'LAST CHANGED ON')) };
+    const b = { id, d, t: /^\d\d:\d\d$/.test(t) ? t : '', e: /^\d\d:\d\d$/.test(e) ? e : '', py: txt(at(r, 'PHYSIO')), cl: c.n, ct: txt(at(r, 'CLIENT TYPE')), ...(head['client usual type'] && tyT(txt(at(r, 'CLIENT TYPE'))) ? { ty: tyT(txt(at(r, 'CLIENT TYPE'))) } : {}), rt: txt(at(r, 'RATE TYPE')), l: lines, ...(dc ? { dc } : {}), co: num(ca) || null, cc: txt(at(r, 'Combo Comment')) || (typeof ca === 'string' ? norm(ca) : ''), pay, pd, m: meth, rd: xD(at(r, 'Date of Receipt')), rn: txt(at(r, 'Receipt Number')).replace(/^`$/, ''), inv: txt(at(r, 'Invoice Number')), st: key(at(r, 'STATUS')) === 'cancelled' ? 'x' : '', h: 1, xo: 0, row: n, by: txt(at(r, 'BOOKED BY')).replace(/^Workbook$/, ''), at: unwall(at(r, 'BOOKED ON')), mb: txt(at(r, 'LAST CHANGED BY')), ma: unwall(at(r, 'LAST CHANGED ON')) };
     if (b.st === 'x' && at(r, 'VALUE BEFORE CANCELLING') != null) b.pay = num(at(r, 'VALUE BEFORE CANCELLING')); if (/fee/i.test(txt(at(r, 'RECORD TYPE')))) b.f = 1;
     if (b.st !== 'x') { b.xo = r2(o - (num(pay) - dc - pd)); if (Math.abs(b.xo) < .005) b.xo = 0; }
     if (Math.abs(tv - lineSum(b)) > .005) b.tv = tv;
@@ -112,7 +112,7 @@ async function exportWorkbook(list, label, whole) {
   const D = 'dd/mm/yyyy', DT = 'dd/mm/yyyy hh:mm', yes = k => ({ b }) => b.m === k ? 'Yes' : null, can = b => b.st === 'x', A = (c, i) => (c.a || [])[i];
   /* heading, width, number format, value; x = { b: booking, c: client, v: invoice, n: row, L: column letters } */
   const base = [
-    ['DATE OF SESSION', 12, D, x => utc(x.b.d)], ['GROUP CLIENT NUMBER', 12, 0, x => x.c.gn], ['GROUP CLIENT DESCRIPTION', 18, 0, x => x.c.g], ['CLIENT NUMBER', 12, 0, x => x.c.no], ['CLIENT TYPE', 11, 0, x => x.b.ct], ['RATE TYPE', 16, 0, x => x.b.rt], ['CLIENT DESCRIPTION', 24, 0, x => x.b.cl], ['CLIENT VAT NUMBER', 14, 0, x => x.c.vn], ['EMAIL', 22, 0, x => x.c.em], ['PHONE', 14, 0, x => x.c.ph],
+    ['DATE OF SESSION', 12, D, x => utc(x.b.d)], ['GROUP CLIENT NUMBER', 12, 0, x => x.c.gn], ['GROUP CLIENT DESCRIPTION', 18, 0, x => x.c.g], ['CLIENT NUMBER', 12, 0, x => x.c.no], ['CLIENT TYPE', 20, 0, x => TYN[typeOf(x.b)]], ['RATE TYPE', 16, 0, x => x.b.rt], ['CLIENT DESCRIPTION', 24, 0, x => x.b.cl], ['CLIENT VAT NUMBER', 14, 0, x => x.c.vn], ['EMAIL', 22, 0, x => x.c.em], ['PHONE', 14, 0, x => x.c.ph],
     ...COLS.map(([k, h]) => [h, Math.max(10, Math.min(16, h.length)), R0, x => x.b.l.filter(l => l.c === k).reduce((t, l) => t + l.q * l.r, 0) || null]),
     ['Total', 11, R0, x => x.b.tv != null ? x.b.tv : { formula: `SUM(K${x.n}:U${x.n})`, result: lineSum(x.b) }], ['Combo Amount', 10, R0, x => x.b.co], ['Combo Comment', 14, 0, x => x.b.cc],
     ['Total to Pay', 11, R0, ({ b, n, L }) => b.pay == null ? null : can(b) ? 0 : b.h ? (b.dc ? { formula: `${num(b.pay)}-${L['SETTLEMENT DISCOUNT']}${n}`, result: net(b) } : b.pay) : { formula: (b.co ? 'W' : 'V') + n + (b.dc ? `-${L['SETTLEMENT DISCOUNT']}${n}` : ''), result: net(b) }], ['Invoice Number', 15, 0, x => invNo(x.b)], ['Paid', 11, R0, x => x.b.pd || null], ['Total Outstanding', 12, R0, ({ b, n }) => can(b) ? 0 : { formula: `Y${n}-AA${n}`, result: out(b) }],
@@ -121,7 +121,7 @@ async function exportWorkbook(list, label, whole) {
     ['FFC6E9B8', ['RECORD TYPE', 14, 0, x => x.b.f ? 'Transfer fee' : 'Session'], ['STATUS', 11, 0, x => can(x.b) ? 'Cancelled' : 'Booked'], ['START TIME', 8, 0, x => x.b.t], ['END TIME', 8, 0, x => x.b.e], ['MINUTES', 9, 0, x => x.b.t && x.b.e ? t2m(x.b.e) - t2m(x.b.t) : null], ['PHYSIO', 12, 0, x => x.b.py], ['HOURS', 12, 0, x => x.b.t ? dayKind(x.b.d, x.b.t) === 'after' ? 'After hours' : 'Normal' : null], ['PUBLIC HOLIDAY', 16, 0, x => holiday(x.b.d)],
       ['SERVICES, SESSIONS AND RATES', 46, 0, x => svcText(x.b)], ['SESSIONS QTY', 10, 0, x => x.b.l.reduce((t, l) => t + l.q, 0) || null], ['VALUE BEFORE CANCELLING', 13, R0, x => can(x.b) ? x.b.pay : null]],
     ['FFFFE699', ['PAYMENT STATUS', 12, 0, x => STN[status(x.b)]], ['PAID BY', 12, 0, x => x.b.m], ['SETTLEMENT DISCOUNT', 13, R0, x => x.b.dc || null], ['PAID BY MEDICAL AID', 12, 0, yes('Medical Aid')], ['BILLED EXCL VAT', 12, R0, x => can(x.b) || x.b.f ? null : exVat(x.b) || null], ['COMMISSION %', 12, '0.##', x => can(x.b) ? null : commPct(x.b.py || '', x.b.d) || null], ['COMMISSION', 12, R0, x => can(x.b) ? null : comm(x.b) || null]],
-    ['FFF7C7AC', ['MEDICAL AID', 20, 0, x => x.c.ma], ['MEDICAL AID PLAN', 18, 0, x => x.c.mp], ['MEDICAL AID NUMBER', 18, 0, x => x.c.mn], ['CLIENT RATE TYPE', 18, 0, x => x.c.rt], ['CLIENT ADDRESS 1', 24, 0, x => A(x.c, 0)], ['CLIENT ADDRESS 2', 24, 0, x => A(x.c, 1)], ['CLIENT ADDRESS 3', 24, 0, x => A(x.c, 2)], ['CLIENT USUAL VAT', 14, 0, x => x.c.n ? x.c.vt === 'Z' ? 'Zero rated' : 'Standard rate' : null]],
+    ['FFF7C7AC', ['MEDICAL AID', 20, 0, x => x.c.ma], ['MEDICAL AID PLAN', 18, 0, x => x.c.mp], ['MEDICAL AID NUMBER', 18, 0, x => x.c.mn], ['CLIENT USUAL TYPE', 20, 0, x => x.c.n ? TYN[x.c.cty] || 'By service' : null], ['CLIENT RATE TYPE', 18, 0, x => x.c.rt], ['CLIENT ADDRESS 1', 24, 0, x => A(x.c, 0)], ['CLIENT ADDRESS 2', 24, 0, x => A(x.c, 1)], ['CLIENT ADDRESS 3', 24, 0, x => A(x.c, 2)], ['CLIENT USUAL VAT', 14, 0, x => x.c.n ? x.c.vt === 'Z' ? 'Zero rated' : 'Standard rate' : null]],
     ['FFD9C9F2', ['INVOICE DATE', 12, D, x => x.v && utc(x.v.d)], ['INVOICED TO', 26, 0, x => x.v && x.v.il.filter(Boolean).join(', ')], ['DELIVERED TO', 26, 0, x => x.v && x.v.dl.filter(Boolean).join(', ')], ['INVOICE VAT NUMBER', 14, 0, x => x.v && x.v.vn], ['VAT APPLIED', 20, 0, x => x.v && vatLabel(x.v)], ['VAT RATE %', 8, 0, x => x.v && (x.v.vt === 'S' ? x.v.vr : 0)], ['AMOUNT EXCL VAT', 12, R0, x => x.v && (VT[x.b.id] || {}).ex], ['VAT AMOUNT', 12, R0, x => x.v && (VT[x.b.id] || {}).vat], ['AMOUNT INCL VAT', 12, R0, x => x.v && onInv(x.v, x.b)], ['CURRENCY', 10, 0, x => x.v && x.v.cur], ['CANCELLED INVOICES', 44, 0, x => (off[x.b.id] || []).join('; ')]],
     ['FFD9D9D9', ['BOOKED BY', 13, 0, x => x.b.by || (x.b.h ? 'Workbook' : null)], ['BOOKED ON', 17, DT, x => wall(x.b.at)], ['LAST CHANGED BY', 13, 0, x => x.b.mb], ['LAST CHANGED ON', 17, DT, x => wall(x.b.ma)], ['CHANGE HISTORY', 70, 0, x => (hist[x.b.id] || []).join('\n').slice(0, 32000)], ['BOOKING ID', 20, 0, x => x.b.id], ['BLOCKED TIME', 50, 0, () => null],
       ['STATEMENT KEY', 30, 0, ({ b, n, L }) => ({ formula: `IF(${L.STATUS}${n}="Cancelled","",G${n}&"|"&Z${n}&"|"&AH${n}&"|"&${L['PAID BY']}${n})`, result: can(b) ? '' : skey(b) })]]];
@@ -131,8 +131,8 @@ async function exportWorkbook(list, label, whole) {
   const put1 = x => ws.addRow(K.map(([, c]) => { const v = c[3](x); return v === '' || v === undefined || v === false ? null : v; })).font = { name: 'Aptos Narrow', size: 11 };
   list.forEach((b, i) => put1({ b, c: M[key(b.cl)] || {}, v: invOf(b), n: i + 2, L }));
   const seen = new Set(list.map(b => key(b.cl))), idle = whole ? clients().filter(c => !seen.has(key(c.n))) : [];     // clients who have no session yet still belong in DATA
-  const own = new Set(['GROUP CLIENT NUMBER', 'GROUP CLIENT DESCRIPTION', 'CLIENT NUMBER', 'CLIENT VAT NUMBER', 'EMAIL', 'PHONE', 'MEDICAL AID', 'MEDICAL AID PLAN', 'MEDICAL AID NUMBER', 'CLIENT RATE TYPE', 'CLIENT ADDRESS 1', 'CLIENT ADDRESS 2', 'CLIENT ADDRESS 3', 'CLIENT USUAL VAT']);
-  idle.forEach(c => ws.addRow(K.map(([, k]) => k[0] === 'CLIENT DESCRIPTION' ? c.n : k[0] === 'CLIENT TYPE' ? c.ct || null : k[0] === 'RECORD TYPE' ? 'Client, no session yet' : own.has(k[0]) ? k[3]({ c }) || null : null)).font = { name: 'Aptos Narrow', size: 11 });
+  const own = new Set(['GROUP CLIENT NUMBER', 'GROUP CLIENT DESCRIPTION', 'CLIENT NUMBER', 'CLIENT VAT NUMBER', 'EMAIL', 'PHONE', 'MEDICAL AID', 'MEDICAL AID PLAN', 'MEDICAL AID NUMBER', 'CLIENT USUAL TYPE', 'CLIENT RATE TYPE', 'CLIENT ADDRESS 1', 'CLIENT ADDRESS 2', 'CLIENT ADDRESS 3', 'CLIENT USUAL VAT']);
+  idle.forEach(c => ws.addRow(K.map(([, k]) => k[0] === 'CLIENT DESCRIPTION' ? c.n : k[0] === 'CLIENT TYPE' ? TYN[c.cty] || null : k[0] === 'RECORD TYPE' ? 'Client, no session yet' : own.has(k[0]) ? k[3]({ c }) || null : null)).font = { name: 'Aptos Narrow', size: 11 });
   const blk = whole ? blocks().sort((a, b) => a.v.d < b.v.d ? -1 : 1) : [], BK = { 'DATE OF SESSION': r => utc(r.v.d), 'RECORD TYPE': () => 'Blocked time', STATUS: () => 'Blocked', 'START TIME': r => r.v.ad ? null : r.v.t, 'END TIME': r => r.v.ad ? null : r.v.e, PHYSIO: r => r.v.py || 'All physios', 'BLOCKED TIME': r => blkText(r.v), 'BOOKED BY': r => r.v.by, 'BOOKED ON': r => wall(r.v.at) };
   blk.forEach(r => ws.addRow(K.map(([, k]) => BK[k[0]] ? BK[k[0]](r) || null : null)).font = { name: 'Aptos Narrow', size: 11 });
   const N = list.length + idle.length + blk.length + 1, Z = N + 3000, last = colL(K.length);
@@ -154,7 +154,7 @@ async function exportWorkbook(list, label, whole) {
 
   const iv = sheet('Invoices', ['Invoice Number', 'Date', 'Invoiced to', 'Customer VAT number', 'VAT applied', 'Amount excl VAT', 'VAT', 'Amount incl VAT', 'Outstanding', 'Status'], [18, 12, 30, 16, 22, 14, 13, 14, 14, 24]);
   const nos = {}; live('i').forEach(v => (whole || list.some(b => v.ids.includes(b.id))) && (nos[v.no] = v)); list.forEach(b => { const n = invNo(b); if (n && !nos[n]) nos[n] = null; });
-  Object.entries(nos).sort((a, b) => vNum(a[0]) - vNum(b[0]) || (a[0] < b[0] ? -1 : 1)).forEach(([no, v]) => {
+  Object.entries(nos).sort((a, b) => invKey(a[0]) < invKey(b[0]) ? -1 : 1).forEach(([no, v]) => {
     if (v && v.st === 'x') { const t = invTotals(v); return iv.addRow([no, utc(v.d), v.bt, v.vn || null, vatLabel(v), 0, 0, 0, 0, `Cancelled (was R${t.inc.toFixed(2)})`]); }
     const n = iv.rowCount + 1, k = `$A${n}`, t = v ? invTotals(v) : null, bs = list.filter(b => invNo(b) === no), o = r2(bs.reduce((s, b) => s + out(b), 0)), p = r2(bs.reduce((s, b) => s + (v ? onInv(v, b) : due(b)), 0)), I = 'Invoice Number';
     iv.addRow([no, look('INVOICE DATE', I, k, v && utc(v.d)), v ? look('INVOICED TO', I, k, v.il.filter(Boolean).join(', ')) : look('CLIENT DESCRIPTION', I, k, bs[0].cl), look('INVOICE VAT NUMBER', I, k, v && v.vn), v ? look('VAT APPLIED', I, k, vatLabel(v)) : 'Original workbook', ...(v ? [sumBy('AMOUNT EXCL VAT', I, k, t.ex), sumBy('VAT AMOUNT', I, k, t.vat)] : [null, null]), sumBy(v ? 'AMOUNT INCL VAT' : T2P, I, k, p), sumBy(OUT, I, k, o), { formula: `IF(ABS(I${n})<0.005,"Paid",IF(I${n}<0,"Overpaid","Not paid"))`, result: Math.abs(o) < .005 ? 'Paid' : o < 0 ? 'Overpaid' : 'Not paid' }]);
@@ -180,14 +180,14 @@ async function exportWorkbook(list, label, whole) {
 function headRow(ws) { const r = ws.getRow(1); r.height = 32; r.eachCell(c => { c.font = { bold: true }; c.fill = fill('FF83CAEB'); c.border = boxB; c.alignment = { wrapText: true, vertical: 'middle' }; }); }
 
 /* ---------- invoices ---------- */
-const vatLabel = v => v.vt === 'S' ? `STANDARD RATE ${v.vr}%` : 'ZERO RATED 0%';
+const vatLabel = v => v.vt === 'N' ? 'NOT APPLICABLE' : v.vt === 'S' ? `STANDARD RATE ${v.vr}%` : 'ZERO RATED 0%';
 const invLine = (v, l) => { const inc = r2(l.q * l.r), vat = v.vt === 'S' ? r2(inc * v.vr / (100 + v.vr)) : 0; return { ...l, inc, vat, ex: r2(inc - vat) }; };
 const invLines = v => v.ln.map(l => invLine(v, l));
 const invTotals = v => invLines(v).reduce((t, l) => ({ inc: r2(t.inc + l.inc), vat: r2(t.vat + l.vat), ex: r2(t.ex + l.ex) }), { inc: 0, vat: 0, ex: 0 });
 const onInv = (v, b) => r2(num(b.pay) - num((v.dcs || {})[b.id]));                // what the invoice charged for this booking; a discount given later is not on it
 const invBooks = v => bookings().filter(b => v.ids.includes(b.id));
 const invOut = v => v.st === 'x' ? 0 : r2(invBooks(v).reduce((t, b) => t + out(b), 0));
-const letter = () => cfg('letter', { left: ['Anita van der Lingen Physiotherapy', '', ''], right: ['', '', '', '', ''], bank: ['', '', '', ''], foot: ['', '', ''] });
+const letter = (ty = 'V') => ty === 'A' ? cfg('letterA', letter('V')) : cfg('letter', { left: ['Anita van der Lingen Physiotherapy', '', ''], right: ['', '', '', '', ''], bank: ['', '', '', ''], foot: ['', '', ''] });
 const DISC = 'Settlement discount, paid in cash';
 /* The discount on an issued invoice follows the payments on its sessions: added when they are settled in cash, taken off if that payment is undone. Number, date and services stay as issued. */
 function followDisc(ids) {
@@ -212,31 +212,32 @@ const onAid = (b, c) => !/private|foreign/i.test(b.rt || '') && !!(c.ma || c.mp 
 const sessOf = bs => bs.filter(b => !b.f).sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : a.cl.localeCompare(b.cl)).map(b => { const c = clientBy(b.cl) || {}, m = onAid(b, c); return { d: b.d, p: b.cl, py: b.py || '', by: b.by || '', ma: m ? c.ma || '' : 'Not applicable', mp: m ? c.mp || '' : '', mn: m ? c.mn || '' : '' }; });
 const sess = v => v.sd || sessOf(invBooks(v));
 const SH = ['DATE', 'PATIENT', 'PHYSIO', 'BOOKED BY', 'MEDICAL AID', 'PLAN', 'MEDICAL AID NO'], sRow = x => [dmy(x.d), x.p, x.py || '–', x.by || '–', x.ma || '–', x.mp || '–', x.mn || '–'];
+const LOGO = { A: 'logo.png', V: 'logo-vital.png' };
 function invoiceHTML(v) {
-  const L = letter(), T = invTotals(v), box = (h, rows) => `<div class="ih">${h}</div>${rows.map(r => `<div class="ic">${esc(r) || '&nbsp;'}</div>`).join('')}`;
-  return `<div class="paper"><div class="ilogo"><img src="logo.png" alt="Vital Recovery"></div>${v.st === 'x' ? '<div class="void">CANCELLED</div>' : ''}
+  const ty = v.ty || 'V', L = letter(ty), T = invTotals(v), box = (h, rows) => `<div class="ih">${h}</div>${rows.map(r => `<div class="ic">${esc(r) || '&nbsp;'}</div>`).join('')}`;
+  return `<div class="paper"><div class="ilogo ${ty}"><img src="${LOGO[ty]}" alt="${ty === 'V' ? 'Vital Recovery' : TYN.A}"></div>${v.st === 'x' ? '<div class="void">CANCELLED</div>' : ''}
   <div class="i2"><div>${L.left.map(x => `<b>${esc(x)}</b>`).join('')}</div><div>${L.right.map(x => `<b>${esc(x)}</b>`).join('')}</div></div>
   <div class="i2"><div>${box('DELIVERED TO:', v.dl)}${box('INVOICED TO:', v.il)}<div class="ivn"><span>CUSTOMER VAT NUMBER:</span><b>${esc(v.vn)}</b></div></div>
   <div class="i22"><div>${box('INVOICE #:', [v.no])}</div><div>${box('DATE:', [dmy(v.d)])}</div><div>${box('VAT APPLIED:', [vatLabel(v)])}</div><div>${box('CURRENCY:', [v.cur])}</div></div></div>
   <div class="scroll"><table class="it"><thead><tr><th>PATIENT<th>DESCRIPTION<th>QTY<th>SESSIONS<th>VAT<th>AMOUNT EXCL VAT<th>AMOUNT INCL VAT</tr></thead><tbody>${invLines(v).map(l => `<tr><td>${esc(l.p)}<td>${esc(l.ds)}<td>${l.q}<td>${money(l.r)}<td>${money(l.vat)}<td>${money(l.ex)}<td>${money(l.inc)}</tr>`).join('')}</tbody><tfoot><tr><td colspan="4">TOTAL<td>${money(T.vat)}<td>${money(T.ex)}<td>${money(T.inc)}</tr></tfoot></table></div>
   <div class="scroll"><table class="sdt"><thead><tr>${SH.map(h => `<th>${h}`).join('')}</tr></thead><tbody>${sess(v).map(x => `<tr>${sRow(x).map(t => `<td>${esc(t)}`).join('')}</tr>`).join('')}</tbody></table></div>
   <div class="ibank"><b>BANKING DETAILS:</b>${L.bank.map(x => `<div>${esc(x)}</div>`).join('')}</div>
-  <div class="ifoot"><div>${esc(L.foot[0])}</div><div class="y">${esc(L.foot[1])}</div><div>${esc(L.foot[2])}</div></div></div>`;
+  <div class="ifoot"><div>${esc(L.foot[0])}</div><div class="${ty === 'V' ? 'y' : 'yb'}">${esc(L.foot[1])}</div><div>${esc(L.foot[2])}</div></div></div>`;
 }
-async function pdfDoc() {
+async function pdfDoc(ty = 'A') {
   await Promise.all([lib('jspdf.umd.min.js'), lib('fonts.js')]);
   const p = new jspdf.jsPDF({ unit: 'mm', format: 'a4' });
   p.addFileToVFS('r.ttf', CARLITO.r); p.addFont('r.ttf', 'C', 'normal'); p.addFileToVFS('b.ttf', CARLITO.b); p.addFont('b.ttf', 'C', 'bold');
-  const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => { const c = document.createElement('canvas'); c.width = i.width; c.height = i.height; c.getContext('2d').drawImage(i, 0, 0); ok(c.toDataURL('image/png')); }; i.onerror = () => no(Error('logo')); i.src = 'logo.png'; });
+  let ratio = 1; const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => { ratio = i.width / i.height; const c = document.createElement('canvas'); c.width = i.width; c.height = i.height; c.getContext('2d').drawImage(i, 0, 0); ok(c.toDataURL('image/png')); }; i.onerror = () => no(Error('logo')); i.src = LOGO[ty]; });
   const X = {
-    p, img, T(s, x, y, o = {}) { p.setFont('C', o.b ? 'bold' : 'normal'); p.setFontSize(o.s || 9); p.setTextColor(...(o.c || [0, 0, 0])); s = String(s ?? ''); let z = o.s || 9; if (o.w) while (z > 5.5 && p.getTextWidth(s) > o.w) p.setFontSize(z -= .25); p.text(s, x, y, { align: o.a || 'left' }); },
+    p, img, logo(x, y, h) { p.addImage(img, 'PNG', x, y, h * ratio, h); }, T(s, x, y, o = {}) { p.setFont('C', o.b ? 'bold' : 'normal'); p.setFontSize(o.s || 9); p.setTextColor(...(o.c || [0, 0, 0])); s = String(s ?? ''); let z = o.s || 9; if (o.w) while (z > 5.5 && p.getTextWidth(s) > o.w) p.setFontSize(z -= .25); p.text(s, x, y, { align: o.a || 'left' }); },
     F(c, x, y, w, h) { p.setFillColor(...c); p.rect(x, y, w, h, 'F'); }, B(x, y, w, h) { p.setDrawColor(90); p.setLineWidth(.15); p.rect(x, y, w, h); }
   }; return X;
 }
 const PE = [15, 71, 97], OR = [192, 79, 21], WH = [255, 255, 255];
 async function invoicePDF(v, print) {
-  const { p, img, T, F, B } = await pdfDoc(), L = letter(), x0 = 15, x1 = 195, mid = 110.5, H = 4.5;
-  p.addImage(img, 'PNG', x0, 14, 94, 27);
+  const ty = v.ty || 'V', { p, logo, T, F, B } = await pdfDoc(ty), L = letter(ty), x0 = 15, x1 = 195, mid = 110.5, H = 4.5;
+  logo(x0, ty === 'V' ? 14 : 11, ty === 'V' ? 27 : 31);
   L.left.forEach((s, i) => T(s, x0, 48 + i * H, { b: 1 })); L.right.forEach((s, i) => T(s, mid, 48 + i * H, { b: 1 }));
   const bar = (s, x, y, w, c = PE, a) => { F(c, x, y, w, 5); T(s, a === 'right' ? x + w - 1 : a === 'center' ? x + w / 2 : x + 1, y + 3.6, { b: 1, s: 10.5, c: WH, a }); };
   const cell = (s, x, y, w, a) => { B(x, y, w, H); T(s, a === 'right' ? x + w - 1 : a === 'center' ? x + w / 2 : x + 1, y + 3.3, { b: 1, a, w: w - 2 }); };
@@ -262,18 +263,18 @@ async function invoicePDF(v, print) {
   sess(v).forEach(x => { if (y > 278) { p.addPage(); y = 15; dh(); } sRow(x).forEach((s, i) => { B(D[i], y, D[i + 1] - D[i], 5); T(s, D[i] + 1, y + 3.5, { s: 8, w: D[i + 1] - D[i] - 2 }); }); y += 5; });
   y += 7; if (y > 245) { p.addPage(); y = 18; }
   T('BANKING DETAILS:', 194, y, { b: 1, s: 10, a: 'right' }); L.bank.forEach((s, i) => T(s, 194, y + 4.5 + i * 4.3, { s: 8.5, a: 'right' })); y += 28;
-  T(L.foot[0], 105, y, { s: 7.5, a: 'center' }); F([255, 255, 0], x0, y + 1.5, 180, 4.5); T(L.foot[1], 105, y + 4.7, { b: 1, s: 7.5, a: 'center' }); T(L.foot[2], 105, y + 9, { s: 7.5, a: 'center' });
+  T(L.foot[0], 105, y, { s: 7.5, a: 'center' }); if (ty === 'V') F([255, 255, 0], x0, y + 1.5, 180, 4.5); T(L.foot[1], 105, y + 4.7, { b: 1, s: 7.5, a: 'center' }); T(L.foot[2], 105, y + 9, { s: 7.5, a: 'center' });
   if (v.st === 'x') T('CANCELLED', 105, 60, { b: 1, s: 34, c: [200, 30, 30], a: 'center' });
   await outPDF(`Invoice ${v.no} ${v.bt}.pdf`, p, print);
 }
 const XL = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-const logoBuf = async () => (await fetch('logo.png')).arrayBuffer();
+const logoBuf = async ty => (await fetch(LOGO[ty])).arrayBuffer();
 async function invoiceXLSX(v) {
-  await lib('exceljs.min.js'); const wb = new ExcelJS.Workbook(), ws = wb.addWorksheet('VITAL Invoice', { views: [{ showGridLines: false }] }), L = letter();
+  await lib('exceljs.min.js'); const wb = new ExcelJS.Workbook(), ty = v.ty || 'V', ws = wb.addWorksheet(ty === 'V' ? 'VITAL Invoice' : 'Anita VAT Invoice', { views: [{ showGridLines: false }] }), L = letter(ty);
   wb.calcProperties = { fullCalcOnLoad: true };
   ws.columns = [4.3, 28.9, 27, 6.6, 12.1, 13.5, 13.5, 14].map(width => ({ width })); const f = (s = 10, b = true, c) => ({ name: 'Calibri', size: s, bold: b, ...(c ? { color: { argb: c } } : {}) }), W = 'FFFFFFFF';
   const set = (a, val, font = f(), o = {}) => { const c = ws.getCell(a); c.value = val === '' ? null : val; c.font = font; if (o.bg) c.fill = fill(o.bg); if (o.b) c.border = { top: hair, left: hair, bottom: hair, right: hair }; if (o.a) c.alignment = { horizontal: o.a, vertical: 'middle', wrapText: !!o.wr }; if (o.nf) c.numFmt = o.nf; return c; };
-  ws.getRow(1).height = 91; ws.addImage(wb.addImage({ buffer: await logoBuf(), extension: 'png' }), { tl: { col: 1, row: 0 }, ext: { width: 400, height: 115 } });
+  ws.getRow(1).height = 91; ws.addImage(wb.addImage({ buffer: await logoBuf(ty), extension: 'png' }), { tl: { col: 1, row: 0 }, ext: ty === 'V' ? { width: 400, height: 115 } : { width: 212, height: 120 } });
   L.left.forEach((s, i) => set('B' + (3 + i), s)); L.right.forEach((s, i) => set('E' + (3 + i), s));
   const row2 = (n, s, o) => { ws.mergeCells(`B${n}:C${n}`); set('B' + n, s, o ? f(12, true, W) : f(), o ? { bg: PETROL } : { b: 1, a: 'left' }); };
   const e2 = (n, s, o, a) => { ws.mergeCells(`E${n}:F${n}`); set('E' + n, s, o ? f(12, true, W) : f(), { ...(o ? { bg: PETROL } : { b: 1 }), a }); };
@@ -292,7 +293,7 @@ async function invoiceXLSX(v) {
   n += 2; const dr = (c, s, h) => { ws.mergeCells(`D${n}:E${n}`); ['B', 'C', 'D', 'F', 'G', 'H'].forEach((k, i) => set(k + n, s[i], f(9, h, h ? PETROL : undefined), { b: 1, a: 'left', ...(h ? { bg: 'FFE2ECF1' } : {}) })); };
   dr(0, ['PATIENT AND DATE', 'MEDICAL AID', 'PLAN', 'MEDICAL AID NO', 'PHYSIO', 'BOOKED BY'], true); sess(v).forEach(x => { n++; const r = sRow(x); dr(0, [r[1] + ', ' + r[0], r[4], r[5], r[6], r[2], r[3]], false); });
   n += 2; set('H' + n, 'BANKING DETAILS:', f(11), { a: 'right' }); L.bank.forEach(s => set('H' + ++n, s, f(9, false), { a: 'right' })); n++;
-  L.foot.forEach((s, i) => { n++; ws.mergeCells(`B${n}:H${n}`); set('B' + n, s, f(8, i === 1), { a: 'center', ...(i === 1 ? { bg: 'FFFFFF00' } : {}) }); });
+  L.foot.forEach((s, i) => { n++; ws.mergeCells(`B${n}:H${n}`); set('B' + n, s, f(8, i === 1), { a: 'center', ...(i === 1 && ty === 'V' ? { bg: 'FFFFFF00' } : {}) }); });
   if (v.st === 'x') set('E1', 'CANCELLED', f(26, true, 'FFC81E1E'));
   ws.pageSetup = { paperSize: 9, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0, printArea: `B1:H${n}`, margins: { left: .5, right: .5, top: .5, bottom: .5, header: .3, footer: .3 } };
   await saveFile(`Invoice ${v.no} ${v.bt}.xlsx`, await wb.xlsx.writeBuffer(), XL);
@@ -304,13 +305,13 @@ function ageOf(all, to) {
   const age = [0, 0, 0, 0], end = toD(to || today()); let cr = 0; all.forEach(b => { const dd = Math.round((end - toD(b.d)) / 864e5), o = out(b); if (o < 0) cr -= o; else age[dd <= 30 ? 0 : dd <= 60 ? 1 : dd <= 90 ? 2 : 3] += o; });
   for (let i = 3; i >= 0; i--) { const x = Math.min(cr, age[i]); age[i] -= x; cr -= x; } age[0] -= cr; return age.map(r2);
 }
-function statement(name, from, to, open) {
+function statement(name, from, to, open, ty = '') {
   const k = key(name), mem = new Set(live('c').filter(c => key(c.n) === k || key(c.g) === k).map(c => key(c.n))); mem.add(k);
-  const all = bookings().filter(b => mem.has(key(b.cl)) && b.st !== 'x' && (!to || b.d <= to)).sort((a, b) => a.d < b.d ? -1 : 1);
+  const all = bookings().filter(b => mem.has(key(b.cl)) && b.st !== 'x' && (!ty || typeOf(b) === ty) && (!to || b.d <= to)).sort((a, b) => a.d < b.d ? -1 : 1);
   const bf = r2(all.filter(b => from && b.d < from).reduce((t, b) => t + out(b), 0));
   let rows = all.filter(b => !from || b.d >= from); if (open) rows = rows.filter(b => Math.abs(out(b)) > .005);
   const sum = f => r2(rows.reduce((t, b) => t + f(b), 0));
-  return { name, from, to: to || today(), rows, bf, pay: sum(due), pd: sum(b => num(b.pd)), out: sum(out), bal: r2(bf + sum(out)), age: ageOf(all, to), multi: mem.size > 1, c: clientBy(name) || {}, open };
+  return { name, ty, from, to: to || today(), rows, bf, pay: sum(due), pd: sum(b => num(b.pd)), out: sum(out), bal: r2(bf + sum(out)), age: ageOf(all, to), multi: mem.size > 1, c: clientBy(name) || {}, open };
 }
 const desc = b => b.f ? 'International transfer fee' : b.l.map(l => (l.n || COL[l.c][2].replace('Physiotherapy services', 'Physio').replace(' (oxygen)', '')) + (l.q > 1 ? ' x' + l.q : '')).join(', ') + (b.co ? ' (combo)' : '') || b.cc || 'Session';
 /* What makes up one transaction: services, any price adjustment, the payment and what is left. */
@@ -337,13 +338,13 @@ function drawDetail(X, rows, y) {
   }); return at;
 }
 async function detailPDF(rows, title, name, print) {
-  const X = await pdfDoc(), { p, img, T, F } = X, L = letter(); p.addImage(img, 'PNG', 15, 12, 80, 23); T('TRANSACTION DETAIL', 195, 24, { b: 1, s: 17, a: 'right', c: PE }); T(title, 195, 31, { b: 1, s: 10, a: 'right', w: 95 });
+  const X = await pdfDoc(), { p, img, T, F } = X, L = letter(); X.logo(15, 11, 26); T('TRANSACTION DETAIL', 195, 24, { b: 1, s: 17, a: 'right', c: PE }); T(title, 195, 31, { b: 1, s: 10, a: 'right', w: 95 });
   L.left.forEach((x, i) => T(x, 15, 42 + i * 4.5, { b: 1 })); L.right.slice(0, 3).forEach((x, i) => T(x, 110, 42 + i * 4.5, { b: 1 })); drawDetail(X, rows, 58);
   await outPDF(name, p, print);
 }
 const AG = ['0–30 days', '31–60 days', '61–90 days', 'Over 90 days'];
 async function statementPDF(s, print) {
-  const X = await pdfDoc(), { p, img, T, F, B } = X, L = letter(), spots = []; p.addImage(img, 'PNG', 15, 12, 80, 23); T('STATEMENT', 195, 24, { b: 1, s: 22, a: 'right', c: PE });
+  const X = await pdfDoc(s.ty || 'A'), { p, T, F, B } = X, L = letter(s.ty || 'A'), spots = []; X.logo(15, 11, s.ty === 'V' ? 23 : 27); if (s.ty) T(TYN[s.ty] + ' services only', 195, 31, { b: 1, s: 10, a: 'right' }); T('STATEMENT', 195, 24, { b: 1, s: 22, a: 'right', c: PE });
   L.left.forEach((x, i) => T(x, 15, 42 + i * 4.5, { b: 1 })); L.right.slice(0, 4).forEach((x, i) => T(x, 110, 42 + i * 4.5, { b: 1 }));
   F(PE, 15, 62, 88, 5); T('CLIENT:', 16, 65.6, { b: 1, s: 10.5, c: WH }); [s.name, ...(s.c.a || []), s.c.vn ? 'VAT No: ' + s.c.vn : ''].filter(Boolean).slice(0, 5).forEach((x, i) => T(x, 16, 71 + i * 4.5, { b: !i, w: 86 }));
   F(PE, 110, 62, 85, 5); T('PERIOD:', 111, 65.6, { b: 1, s: 10.5, c: WH }); T((s.from ? dmy(s.from) : 'All sessions') + ' to ' + dmy(s.to), 111, 71, { b: 1 }); T('Balance due: ' + money(s.bal), 111, 77, { b: 1, s: 11 });
@@ -363,8 +364,8 @@ async function statementPDF(s, print) {
 }
 async function statementXLSX(s) {
   await lib('exceljs.min.js'); const wb = new ExcelJS.Workbook(), ws = wb.addWorksheet('Statement', { views: [{ showGridLines: false, zoomScale: 90 }] }), L = letter(); wb.calcProperties = { fullCalcOnLoad: true };
-  ws.columns = [12, 24, 34, 13, 16, 18, 8, 8, 8, 9, 8, 14, 13, 13, 15].map(width => ({ width })); ws.getRow(1).height = 80; ws.addImage(wb.addImage({ buffer: await logoBuf(), extension: 'png' }), { tl: { col: 0, row: 0 }, ext: { width: 345, height: 99 } });
-  [['STATEMENT: ' + s.name], [(s.from ? dmy(s.from) : 'All sessions') + ' to ' + dmy(s.to)], [L.left.filter(Boolean).join(', ')], [L.right.filter(Boolean).join(' | ')], []].forEach((r, i) => ws.addRow(r).font = { bold: i < 2, size: i ? 10 : 14 });
+  ws.columns = [12, 24, 34, 13, 16, 18, 8, 8, 8, 9, 8, 14, 13, 13, 15].map(width => ({ width })); ws.getRow(1).height = 80; ws.addImage(wb.addImage({ buffer: await logoBuf(s.ty || 'A'), extension: 'png' }), { tl: { col: 0, row: 0 }, ext: s.ty === 'V' ? { width: 345, height: 99 } : { width: 184, height: 104 } });
+  [['STATEMENT: ' + s.name + (s.ty ? ' (' + TYN[s.ty] + ' services only)' : '')], [(s.from ? dmy(s.from) : 'All sessions') + ' to ' + dmy(s.to)], [L.left.filter(Boolean).join(', ')], [L.right.filter(Boolean).join(' | ')], []].forEach((r, i) => ws.addRow(r).font = { bold: i < 2, size: i ? 10 : 14 });
   const h = ws.addRow(['Date', 'CLIENT DESCRIPTION', 'Service', 'Physio', 'Invoice Number', 'Receipt Number', ...METHODS, 'Date of Receipt', 'Total to Pay', 'Paid', 'Total Outstanding']); h.eachCell(c => { c.font = { bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = fill(PETROL); c.alignment = { wrapText: true, vertical: 'middle' }; });
   const a = ws.rowCount + 1, U = d => d ? new Date(d + 'T00:00:00Z') : null; if (s.bf) ws.addRow([U(s.from), null, 'Balance brought forward', ...Array(11).fill(null), s.bf]);
   s.rows.forEach(b => { const n = ws.rowCount + 1; ws.addRow([U(b.d), b.cl, desc(b), b.py || null, invNo(b) || null, b.rn || null, ...METHODS.map(m => b.m === m ? 'Yes' : null), U(b.rd), due(b), num(b.pd), { formula: `M${n}-N${n}`, result: out(b) }]); });
@@ -411,17 +412,17 @@ function pageModel() {
     if (rows.length && !rows.some(r => r.tot) && ['tx', 'inv', 'cli'].includes(tab)) rows.push({ tot: 1, c: use.map((_, i) => { if (!i) return { s: 'Total', v: 'Total', k: 's' }; if (!rows.some(r => r.c[i].k === 'm')) return { s: '', v: null, k: 's' }; const v = r2(rows.filter(r => tab !== 'inv' || r.c[r.c.length - 1].s !== 'Cancelled').reduce((t, r) => t + (r.c[i].k === 'm' ? r.c[i].v : 0), 0)); return { s: money(v), v, k: 'm' }; }) });
     S.push({ h, heads: use.map(i => norm(H[i].textContent)), right, rows });
   });
-  if (tab === 'rate') { const y = +V.d.slice(0, 4), L = letter(); S.push(addTable('Physios', ['Physio'], physios().map(p => [p])), addTable(`Public holidays ${y}`, ['Date', 'Holiday'], [...Object.entries(holidays(y)), ...cfg('hols', []).map(h => [h.d, h.n])].sort().map(([d, n]) => [dmy(d), n])), addTable('Setup', ['Item', 'Value'], [['Standard VAT rate', vatRate() + '%'], ['Next invoice number', nextInvNo()], ['Practice and address', L.left.filter(Boolean).join(', ')], ['Contact and registration', L.right.filter(Boolean).join(', ')], ['Banking details', L.bank.filter(Boolean).join(', ')]])); }
+  if (tab === 'rate') { const y = +V.d.slice(0, 4), L = letter(); S.push(addTable('Physios', ['Physio'], physios().map(p => [p])), addTable(`Public holidays ${y}`, ['Date', 'Holiday'], [...Object.entries(holidays(y)), ...cfg('hols', []).map(h => [h.d, h.n])].sort().map(([d, n]) => [dmy(d), n])), addTable('Setup', ['Item', 'Value'], [['Standard VAT rate', vatRate() + '%'], ['Next Vital invoice number', nextInvNo()], ['Anita van der Lingen invoice numbers', 'A, invoice date, number for the day, such as ' + nextInvNo('A')], ['Practice and address', L.left.filter(Boolean).join(', ')], ['Contact and registration', L.right.filter(Boolean).join(', ')], ['Banking details', L.bank.filter(Boolean).join(', ')]])); }
   if (tab === 'data') { const B = bookings(); S.push(addTable('Records in the app', ['Records', 'Number'], [['Sessions', B.filter(b => !b.f).length], ['Clients', clients().length], ['Invoices', live('i').length], ['Physios', physios().length], ['Audit trail entries', live('a').length]]), addTable('Rows to check from the workbook', ['Check', 'Rows'], Object.values(CHECKS).map(([n, f]) => [n, B.filter(f).length]))); S.slice(-2).forEach(s => { s.right[1] = true; s.rows.forEach(r => r.c[1].k = 'n'); }); }
   const per = (a, b) => a || b ? `${a ? dmy(a) : 'Start'} to ${b ? dmy(b) : 'latest'}` : '', so = (v, t) => v ? t + v : '';
-  const sub = { tx: [per(V.from, V.to), so(V.q, 'Search: '), V.mth && 'Paid by: ' + (V.mth === 'none' ? 'not recorded' : V.mth), V.st !== 'all' && 'Status: ' + (STN[V.st] || { owing: 'Any amount owing', uninv: 'Not invoiced yet' }[V.st] || (CHECKS[V.st] || [''])[0])], cal: [so(V.ph, 'Physio: '), fold(V.cs).length > 1 && 'Name: ' + norm(V.cs)], phy: [phyPer()], cli: [so(V.cq, 'Search: ')], aud: [per(V.auf, V.auz), so(V.auu, 'User: '), so(V.aut, 'Action: '), so(V.auq, 'Search: ')], age: ['At ' + dmy(V.ad || today()), so(V.agq, 'Search: ')], stm: [V.mail ? 'To ' + dmy(V.md) : 'At ' + dmy(today())] }[tab] || [];
+  const sub = { tx: [per(V.from, V.to), V.ty && TYN[V.ty], so(V.q, 'Search: '), V.mth && 'Paid by: ' + (V.mth === 'none' ? 'not recorded' : V.mth), V.st !== 'all' && 'Status: ' + (STN[V.st] || { owing: 'Any amount owing', uninv: 'Not invoiced yet' }[V.st] || (CHECKS[V.st] || [''])[0])], cal: [so(V.ph, 'Physio: '), fold(V.cs).length > 1 && 'Name: ' + norm(V.cs)], phy: [phyPer()], cli: [so(V.cq, 'Search: ')], aud: [per(V.auf, V.auz), so(V.auu, 'User: '), so(V.aut, 'Action: '), so(V.auq, 'Search: ')], age: ['At ' + dmy(V.ad || today()), V.agt && TYN[V.agt], V.agf && AGF.find(x => x[0] === V.agf)[1], so(V.agr, 'Rate type: '), so(V.agq, 'Search: ')], stm: [V.mail ? 'To ' + dmy(V.md) : 'At ' + dmy(today())] }[tab] || [];
   return { title, sub: sub.filter(Boolean).join('  |  '), S: S.filter(s => s.rows.length) };
 }
-const pageName = M => (M.title + (M.sub ? ' ' + M.sub : '')).replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, ' ').slice(0, 90).trim();
+const pageName = M => (M.title + (M.sub ? ' ' + M.sub : '')).replace(/[\\/:*?"<>|–]+/g, '-').replace(/\s+/g, ' ').slice(0, 90).trim();
 async function pagePDF() {
   const M = pageModel(); if (!M.S.length) throw Error('There is nothing on this page to print.');
   const X = await pdfDoc(), { p, img, T, F } = X; p.addPage('a4', 'landscape'); p.deletePage(1); const W = 281, x0 = 8, end = 199;
-  p.addImage(img, 'PNG', x0, 7, 52, 15); T(M.title, 289, 14, { b: 1, s: 15, a: 'right', c: PE, w: 200 }); if (M.sub) T(M.sub, 289, 20, { s: 9, a: 'right', w: 200 }); let y = 27;
+  X.logo(x0, 5, 19); T(M.title, 289, 14, { b: 1, s: 15, a: 'right', c: PE, w: 200 }); if (M.sub) T(M.sub, 289, 20, { s: 9, a: 'right', w: 200 }); let y = 27;
   for (const s of M.S) {
     const fs = s.heads.length > 9 ? 7 : 8, lh = fs * .42, wd = (t, b) => { p.setFont('C', b ? 'bold' : 'normal'); p.setFontSize(fs); return p.getTextWidth(t); };
     const full = s.heads.map((h, i) => Math.max(wd(h, 1), ...s.rows.map(r => wd(r.c[i].s, r.tot))) + 3), least = s.heads.map((h, i) => Math.min(full[i], s.right[i] || s.rows.some(r => 'mdt'.includes(r.c[i].k)) ? full[i] : 24));
