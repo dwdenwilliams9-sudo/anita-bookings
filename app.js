@@ -3,7 +3,10 @@
 const V = { tab: 'cal', cal: innerWidth < 700 ? 'day' : 'week', d: today(), q: '', from: '', to: '', st: 'all', sel: new Set(), pg: 0, cq: '', cpg: 0, iv: null, draft: null, sn: '', sf: '', sto: today(), so: false, imp: null, ph: '' };
 try { Object.assign(V, JSON.parse(localStorage.getItem('ab-view') || '{}')); } catch { }
 const remember = () => { try { localStorage.setItem('ab-view', JSON.stringify({ cal: V.cal })); } catch { } };
-const TABS = [['cal', 'Calendar'], ['tx', 'Transactions'], ['inv', 'Invoices'], ['stm', 'Statements'], ['cli', 'Clients'], ['rate', 'Rates & setup'], ['data', 'Data Input']];
+const TABS = [['cal', 'Calendar'], ['tx', 'Transactions'], ['inv', 'Invoices'], ['stm', 'Statements'], ['cli', 'Clients'], ['rate', 'Rates & setup'], ['data', 'Data Input'], ['usr', 'Users'], ['aud', 'Audit trail']], ADMIN_TABS = ['rate', 'data', 'usr', 'aud'];
+const tabs = () => TABS.filter(([k]) => isAdmin() || !ADMIN_TABS.includes(k));
+/* Actions only administrators may take. */
+const ADMIN = ['bdel', 'cdel', 'ivvoid', 'xl', 'bk', 'svcsave', 'svcadd', 'svcdel', 'setsave', 'letsave', 'syncon', 'syncoff', 'syncnow', 'uadd', 'uaddok', 'ucode', 'urole', 'uoff', 'uon'];
 const H0 = 6, H1 = 21, PX = 52, HUE = ['#2f55d4', '#b3261e', '#0f766e', '#8a4b08', '#7a2e8e', '#3f6212', '#9d174d', '#155e75'];
 const hue = p => { const i = physios().indexOf(p); return i < 0 ? '#4b5563' : HUE[i % HUE.length]; };
 let tT; function toast(t, bad) { const e = $('#toast'); e.textContent = t; e.className = 'on' + (bad ? ' bad' : ''); clearTimeout(tT); tT = setTimeout(() => e.className = '', bad ? 7000 : 3500); }
@@ -12,9 +15,10 @@ const opt = (v, l, s) => `<option value="${esc(v)}"${v === s ? ' selected' : ''}
 const pill = b => `<span class="pill ${status(b)}">${STN[status(b)]}</span>`;
 
 function render() {
+  if (!U) return; if (!tabs().some(([k]) => k === V.tab)) V.tab = 'cal'; $$('[data-admin]').forEach(e => e.hidden = !isAdmin()); $('#me').textContent = U.n;
   const a = document.activeElement, f = a && a.id && $('#main').contains(a) ? [a.id, a.selectionStart] : null, sy = $('.grid') ? $('.grid').scrollTop : null;
-  $('#tabs').innerHTML = TABS.map(([k, n]) => `<button data-a="tab" data-v="${k}"${V.tab === k ? ' aria-current="page"' : ''}>${n}</button>`).join('');
-  $('#main').innerHTML = { cal, tx, inv, stm, cli, rate, data }[V.tab]();
+  $('#tabs').innerHTML = tabs().map(([k, n]) => `<button data-a="tab" data-v="${k}"${V.tab === k ? ' aria-current="page"' : ''}>${n}</button>`).join('');
+  $('#main').innerHTML = { cal, tx, inv, stm, cli, rate, data, usr, aud }[V.tab]();
   const g = $('.grid'); if (g) g.scrollTop = sy ?? ($('.nt .ev') ? 0 : (8 - H0) * PX - 14);
   if (f) { const e = document.getElementById(f[0]); if (e) { e.focus({ preventScroll: true }); try { e.setSelectionRange(f[1], f[1]); } catch { } } }
   $$('[data-combo]', $('#main')).forEach(combo);
@@ -52,7 +56,7 @@ function cal() {
   const t = days.flatMap(d => by[d] || []).filter(b => b.st !== 'x');
   return `<div class="bar"><h1>${title}</h1><div class="seg">${['day', 'week', 'month'].map(k => `<button data-a="view" data-v="${k}" aria-pressed="${V.cal === k}">${k[0].toUpperCase() + k.slice(1)}</button>`).join('')}</div>
   <div class="row"><button data-a="nav" data-v="-1" aria-label="Previous">‹</button><button data-a="nav" data-v="0">Today</button><button data-a="nav" data-v="1" aria-label="Next">›</button><input type="date" id="cald" value="${V.d}" aria-label="Go to date"><select id="calph" aria-label="Physio">${opt('', 'All physios', V.ph)}${physios().map(p => opt(p, p, V.ph)).join('')}</select></div></div>
-  ${V.cal === 'day' && holiday(V.d) ? `<p class="note">${esc(holiday(V.d))}: the after-hours rate applies to foreign athletes only.</p>` : ''}${body}
+  ${clashBar()}${V.cal === 'day' && holiday(V.d) ? `<p class="note">${esc(holiday(V.d))}: the after-hours rate applies to foreign athletes only.</p>` : ''}${body}
   ${V.cal !== 'month' ? `<p class="sum">${t.length} ${t.length === 1 ? 'session' : 'sessions'} · to pay ${money(t.reduce((a, b) => a + due(b), 0))} · outstanding ${money(t.reduce((a, b) => a + out(b), 0))}. Tap an open slot to book.</p>` : ''}`;
 }
 
@@ -69,7 +73,7 @@ function tx() {
   return `<div class="bar"><h1>Transactions</h1><dl class="fig"><div><dt>To pay</dt><dd>${money(T[0])}</dd></div><div><dt>Paid</dt><dd>${money(T[1])}</dd></div><div><dt>Outstanding</dt><dd class="hot">${money(T[2])}</dd></div></dl></div>
   <div class="row filt"><input type="search" id="txq" placeholder="Search client, invoice or receipt" value="${esc(V.q)}" aria-label="Search"><label>From <input type="date" id="txf" value="${V.from}"></label><label>To <input type="date" id="txt" value="${V.to}"></label>
   <select id="txs" aria-label="Status">${[['all', 'All statuses'], ['owing', 'Any amount owing'], ['unpaid', 'Not paid'], ['part', 'Part paid'], ['paid', 'Paid'], ['uninv', 'Not invoiced yet'], ['cancelled', 'Cancelled'], ...Object.entries(CHECKS).map(([k, c]) => [k, 'Check: ' + c[0]])].map(([k, t]) => opt(k, t, V.st)).join('')}</select>
-  <button data-a="xl" data-v="filtered">Download these to Excel</button></div>
+  ${isAdmin() ? '<button data-a="xl" data-v="filtered">Download these to Excel</button>' : ''}</div>
   <div class="row act ${sel.length ? 'on' : ''}"><label class="ck"><input type="checkbox" id="txall" ${l.length && sel.length === l.length ? 'checked' : ''}> Select all ${l.length}</label>${sel.length ? `<b>${sel.length} selected, ${money(sel.reduce((t, b) => t + out(b), 0))} outstanding</b><button class="pri" data-a="paysel">Mark as paid</button><button data-a="unpaysel">Mark as not paid</button><button data-a="invsel">Create invoice</button><select id="asg" aria-label="Assign physio"><option value="">Assign physio…</option>${physios().map(p => opt(p, p)).join('')}</select>` : '<span>Select transactions to mark them paid or invoice them together.</span>'}</div>
   ${l.length ? `<div class="scroll"><table class="tbl stack"><thead><tr><th><th>Date<th>Client<th>Physio<th>Services<th>Invoice<th>Receipt<th class="n">To pay<th class="n">Paid<th class="n">Outstanding<th>Status<th></tr></thead><tbody>${l.slice(V.pg * n, V.pg * n + n).map(b => `<tr class="${V.sel.has(b.id) ? 'sel' : ''}"><td><input type="checkbox" data-sel="${b.id}" ${V.sel.has(b.id) ? 'checked' : ''} aria-label="Select ${esc(b.cl)}"><td>${fd(b.d)}${b.t ? ' ' + b.t : ''}<td><button class="lnk" data-a="edit" data-v="${b.id}">${esc(b.cl)}</button><td>${esc(b.py)}<td>${esc(desc(b))}${V.st === 'xo' ? `<br><small>Workbook row ${b.row} shows ${money(out(b) + b.xo)} outstanding</small>` : ''}<td>${esc(b.inv)}<td>${esc([b.m, b.rn, b.rd && fd(b.rd)].filter(Boolean).join(' · '))}<td class="n">${b.pay == null ? '–' : money(due(b))}<td class="n">${money(num(b.pd))}<td class="n">${money(out(b))}<td>${pill(b)}<td>${b.st === 'x' ? '' : out(b) > .005 ? `<button data-a="pay" data-v="${b.id}">Mark paid</button>` : num(b.pd) ? `<button class="quiet" data-a="unpay" data-v="${b.id}">Not paid</button>` : ''}</tr>`).join('')}</tbody></table></div>
   <div class="row pg"><button data-a="pg" data-v="-1" ${V.pg ? '' : 'disabled'}>Newer</button><span>Page ${V.pg + 1} of ${pages}</span><button data-a="pg" data-v="1" ${V.pg < pages - 1 ? '' : 'disabled'}>Older</button></div>` : '<p class="empty">No transactions match. Clear a filter, or book a session on the calendar.</p>'}`;
@@ -80,7 +84,7 @@ function inv() {
   if (V.draft) return draftView();
   if (V.iv && S.i[V.iv] && !S.i[V.iv].x) {
     const v = S.i[V.iv], o = invOut(v);
-    return `<div class="row act on"><button data-a="ivback">‹ All invoices</button><button class="pri" data-a="ivpdf">Download PDF</button><button data-a="ivxl">Download Excel</button>${v.st === 'x' ? '' : o > .005 ? `<button data-a="ivpay">Mark as paid</button>` : `<button data-a="ivunpay">Mark as not paid</button>`}${v.st === 'x' ? '' : '<button class="dan" data-a="ivvoid">Cancel invoice</button>'}<b>${v.st === 'x' ? 'Cancelled' : o > .005 ? money(o) + ' outstanding' : 'Paid'}</b></div>${invoiceHTML(v)}`;
+    return `<div class="row act on"><button data-a="ivback">‹ All invoices</button><button class="pri" data-a="ivpdf">Download PDF</button><button data-a="ivxl">Download Excel</button>${v.st === 'x' ? '' : o > .005 ? `<button data-a="ivpay">Mark as paid</button>` : `<button data-a="ivunpay">Mark as not paid</button>`}${v.st === 'x' || !isAdmin() ? '' : '<button class="dan" data-a="ivvoid">Cancel invoice</button>'}<b>${v.st === 'x' ? 'Cancelled' : o > .005 ? money(o) + ' outstanding' : 'Paid'}</b></div>${invoiceHTML(v)}`;
   }
   const l = live('i').sort((a, b) => a.d < b.d ? 1 : a.d > b.d ? -1 : a.no < b.no ? 1 : -1), un = bookings().filter(b => !b.inv && due(b) > 0);
   return `<div class="bar"><h1>Invoices</h1><dl class="fig"><div><dt>Sessions not invoiced</dt><dd>${un.length}</dd></div><div><dt>Value</dt><dd>${money(un.reduce((t, b) => t + due(b), 0))}</dd></div></dl></div>
@@ -134,14 +138,14 @@ function cli() {
 function clientDlg(id, name) {
   const c = S.c[id] || { n: name || '', gn: '', g: '', no: '', ct: '', rt: '', vn: '', em: '', ph: '', a: ['', '', ''] }, f = (k, l, t = 'text') => `<label>${l} <input id="c_${k}" type="${t}" value="${esc(c[k])}"></label>`;
   dlg(id ? 'Client' : 'New client', `${f('n', 'Name and surname')}<div class="g2">${f('no', 'Client number')}${f('ph', 'Phone', 'tel')}${f('em', 'Email', 'email')}${f('vn', 'VAT number')}<label>Client type <input id="c_ct" list="cts" value="${esc(c.ct)}"></label><label>Rate type <select id="c_rt">${opt('', 'Not set', c.rt)}${cats().map(x => opt(x, x, c.rt)).join('')}</select></label>${f('g', 'Group (team or payer)')}${f('gn', 'Group number')}</div><b>Address for invoices</b>${[0, 1, 2].map(i => `<input id="c_a${i}" value="${esc((c.a || [])[i])}" aria-label="Address line ${i + 1}">`).join('')}<label>Usual VAT treatment <select id="c_vt">${opt('', 'Standard rate', c.vt || '')}${opt('Z', 'Zero rated', c.vt || '')}</select></label>`,
-    `<button class="pri" data-a="csave" data-v="${id || ''}">Save client</button>${id ? `<button data-a="sopen" data-v="${esc(c.n)}">Statement</button><button class="dan" data-a="cdel" data-v="${id}">Delete</button>` : ''}`);
+    `<button class="pri" data-a="csave" data-v="${id || ''}">Save client</button>${id ? `<button data-a="sopen" data-v="${esc(c.n)}">Statement</button>${isAdmin() ? `<button class="dan" data-a="cdel" data-v="${id}">Delete</button>` : ''}` : ''}`);
 }
 const cats = () => [...new Set(services().map(s => s.cat).filter(Boolean))];
 
 /* ---------- rates and setup ---------- */
 function rate() {
   const L = letter(), y = +V.d.slice(0, 4);
-  return `<div class="bar"><h1>Rates &amp; setup</h1></div><h2>List of services</h2><p class="lead">Rates include VAT, per session. A change applies to new bookings only. Foreign athletes pay the normal rate on weekdays from 8:00 to 17:00, and the after-hours rate at all other times, on weekends and on public holidays. Every other client pays the normal rate at all hours.</p>
+  return `<div class="bar"><h1>Rates &amp; setup</h1></div><h2>List of services</h2><p class="lead">Rates include VAT, per session. A change applies to new bookings only. Foreign athletes pay the after-hours rate on weekends and public holidays, and on weekdays for any session with more than half its time before 8:00 or after 17:00. Every other client pays the normal rate at all hours.</p>
   <div class="scroll"><table class="tbl edit"><thead><tr><th>Type of service<th>Frequency<th>Category<th>Rate (R)<th>Minutes<th>Applies<th>DATA column<th></tr></thead><tbody>${services().map((s, i) => `<tr data-svc="${i}"><td><input data-k="n" value="${esc(s.n)}" aria-label="Service"><td><input data-k="f" value="${esc(s.f)}" aria-label="Frequency"><td><input data-k="cat" value="${esc(s.cat)}" aria-label="Category"><td><input data-k="r" inputmode="decimal" value="${s.r}" aria-label="Rate"><td><input data-k="d" inputmode="numeric" value="${s.d}" aria-label="Minutes"><td><select data-k="rule" aria-label="Applies">${opt('normal', 'Mon–Fri 8:00–17:00', s.rule)}${opt('after', 'After hours, weekends, holidays', s.rule)}${opt('all', 'All hours', s.rule)}</select><td><select data-k="c" aria-label="DATA column">${COLS.map(c => opt(c[0], c[1].trim(), s.c)).join('')}</select><td><button class="quiet" data-a="svcdel" data-v="${i}">Remove</button></tr>`).join('')}</tbody></table></div>
   <div class="row"><button class="pri" data-a="svcsave">Save services</button><button data-a="svcadd">Add a service</button></div>
   <div class="two"><section class="card"><h2>Physios</h2><label>One name per line <textarea id="phys" rows="6">${esc(physios().join('\n'))}</textarea></label><label>Standard VAT rate (%) <input id="vat" inputmode="decimal" value="${vatRate()}"></label><h2>Public holidays ${y}</h2><ul class="hol">${Object.entries(holidays(y)).sort().map(([d, n]) => `<li>${DN[toD(d).getDay()]} ${fd(d)}: ${esc(n)}</li>`).join('')}</ul><label>Extra days, such as an election day (one per line: 2027-01-31 Name) <textarea id="hols" rows="3">${esc(cfg('hols', []).map(h => h.d + ' ' + h.n).join('\n'))}</textarea></label><button class="pri" data-a="setsave">Save</button></section>
@@ -199,20 +203,26 @@ function bookDlg(b, isNew) {
   <label>Client type <input id="bct" list="cts" value="${esc(E.ct)}"></label><label>Rate type <select id="brt" ${dis}>${opt('', 'Choose', E.rt)}${cats().map(x => opt(x, x, E.rt)).join('')}</select></label>${isNew ? `<label>Repeat weekly <select id="brep">${[1, 2, 3, 4, 5, 6, 8, 10, 12].map(n => `<option value="${n}">${n === 1 ? 'Once only' : 'For ' + n + ' weeks'}</option>`).join('')}</select></label>` : ''}</div>
   <fieldset id="bsv" ${dis}></fieldset>
   <div class="g2"><label>Combo price, replaces the total (R) <input id="bco" inputmode="decimal" value="${E.co ?? ''}" ${dis}></label><label>Combo comment <input id="bcc" value="${esc(E.cc)}"></label></div><div id="btot"></div>
-  <fieldset><legend>Payment</legend><div class="g4"><label>Paid (R) <input id="bpd" inputmode="decimal" value="${E.pd || ''}"></label><label>Method <select id="bm">${['', 'Card', 'EFT', 'Cash', 'Vital'].map(m => opt(m, m || 'None', E.m)).join('')}</select></label><label>Date of receipt <input type="date" id="brd" value="${E.rd}"></label><label>Receipt number <input id="brn" value="${esc(E.rn)}"></label></div><div class="row"><button type="button" data-a="bfull">Paid in full</button><button type="button" data-a="bnone">Not paid</button></div></fieldset>`,
-    `<button class="pri" data-a="bsave">${isNew ? 'Book' : 'Save'}</button>${isNew || E.f ? '' : `${E.lock ? '' : `<button data-a="bcancel">${b.st === 'x' ? 'Restore booking' : 'Cancel booking'}</button><button class="dan" data-a="bdel">Delete</button>`}<button data-a="bcopy">Book again</button>`}`);
+  <fieldset><legend>Payment</legend><div class="g4"><label>Paid (R) <input id="bpd" inputmode="decimal" value="${E.pd || ''}"></label><label>Method <select id="bm">${['', 'Card', 'EFT', 'Cash', 'Vital'].map(m => opt(m, m || 'None', E.m)).join('')}</select></label><label>Date of receipt <input type="date" id="brd" value="${E.rd}"></label><label>Receipt number <input id="brn" value="${esc(E.rn)}"></label></div><div class="row"><button type="button" data-a="bfull">Paid in full</button><button type="button" data-a="bnone">Not paid</button></div></fieldset>${isNew ? '' : history(b)}`,
+    `<button class="pri" data-a="bsave">${isNew ? 'Book' : 'Save'}</button>${isNew || E.f ? '' : `${E.lock ? '' : `<button data-a="bcancel">${b.st === 'x' ? 'Restore booking' : 'Cancel booking'}</button>${isAdmin() ? '<button class="dan" data-a="bdel">Delete</button>' : ''}`}<button data-a="bcopy">Book again</button>`}`);
   if (E.lock || E.f) { const i = $('#bcl'); i.disabled = true; i.nextElementSibling.disabled = true; }
   drawSvc();
 }
 function allowed(s) { return s.rule === 'all' || s.rule === dayKind(E.d, E.t); }
 function drawSvc(changed) {
   const k = dayKind(E.d, E.t), h = holiday(E.d), wd = toD(E.d).getDay(), fits = s => !s.cat || !E.rt || s.cat === E.rt; let moved = '';
-  if (changed) for (const s of services()) if (E.q[s.id] && !(allowed(s) && fits(s))) {                    // keep the sessions, move them to the rate that applies
-    const c = services().filter(x => x.cat && x.cat === (E.rt || s.cat) && allowed(x)), to = c.find(x => x.f === s.f) || c[0], q = E.q[s.id]; delete E.q[s.id]; delete E.r[s.id];
-    if (to) { E.q[to.id] = q; moved = `Moved to ${svcName(to).toLowerCase()} at ${money(to.r)}.`; }
+  if (changed) {                                                                                      // keep the number of sessions, move them to the rates that apply
+    const sel = services().filter(s => s.cat && E.q[s.id]), cat = E.rt || (sel[0] || {}).cat, two = services().filter(s => s.cat === cat && s.rule !== 'all'), N = two.find(s => s.rule === 'normal'), F = two.find(s => s.rule === 'after');
+    if (sel.length && (N && F || sel.some(s => s.cat !== cat))) {
+      const n = Math.min(3, sel.reduce((t, s) => t + E.q[s.id], 0)), before = JSON.stringify(sel.map(s => [s.id, E.q[s.id]])), put = (s, q) => { if (q) E.q[s.id] = q; };
+      sel.forEach(s => delete E.q[s.id]);
+      if (N && F) { const m = afterCount(E.d, E.t, n, N.d); put(N, n - m); put(F, m); if (m && m < n) moved = `${n - m} of the ${n} sessions at ${money(N.r)} and ${m} at the after-hours rate of ${money(F.r)}, because more than half of ${m > 1 ? 'those sessions fall' : 'that session falls'} outside 8:00–17:00.`; }
+      else { const l = services().filter(s => s.cat === cat && allowed(s)), to = l.find(s => s.f === sel[0].f) || l[0]; if (to) put(to, n); }
+      const now = services().filter(s => s.cat && E.q[s.id]); if (JSON.stringify(now.map(s => [s.id, E.q[s.id]])) !== before) { sel.concat(now).forEach(s => delete E.r[s.id]); if (!moved && now.length) moved = `Rate now ${money(now[0].r)}.`; }
+    }
   }
   const vis = services().filter(s => E.q[s.id] || allowed(s) && fits(s));
-  const why = E.rt && !foreign(E.rt) ? moved : k === 'after' ? `${h ? esc(h) : wd === 0 || wd === 6 ? 'Weekend' : 'Outside 8:00–17:00'}: foreign athletes pay the after-hours physio rate, all other clients the normal rate. ${moved}` : moved;
+  const why = E.rt && !foreign(E.rt) ? moved : k === 'after' ? `${h ? esc(h) : wd === 0 || wd === 6 ? 'Weekend' : 'More than half outside 8:00–17:00'}: foreign athletes pay the after-hours physio rate, all other clients the normal rate. ${moved}` : moved;
   $('#bsv').innerHTML = `<legend>Services</legend>${why ? `<p class="note">${why}</p>` : ''}${vis.map(s => `<div class="sv ${E.q[s.id] ? 'on' : ''}"><div><b>${esc(svcName(s))}</b><small>${esc(svcSub(s))}</small></div><div class="seg">${[['', 'None'], [1, 'Single'], [2, 'Double'], [3, 'Triple']].map(([q, n]) => `<button type="button" data-a="qty" data-v="${s.id}" data-q="${q}" aria-pressed="${(E.q[s.id] || '') === q}">${n}</button>`).join('')}</div><label class="rt">R <input data-rate="${s.id}" inputmode="decimal" value="${E.r[s.id] ?? s.r}" aria-label="Rate for ${esc(svcName(s))}"></label></div>`).join('')}
   ${E.rest.map((l, i) => `<div class="sv on"><div><select data-rc="${i}" aria-label="Column">${COLS.map(c => opt(c[0], c[2], l.c)).join('')}</select><input data-rn="${i}" value="${esc(l.n || '')}" placeholder="Description (optional)" aria-label="Description"></div><button type="button" class="quiet" data-a="rdel" data-v="${i}">Remove</button><label class="rt">R <input data-rr="${i}" inputmode="decimal" value="${r2(l.q * l.r) || ''}" aria-label="Amount"></label></div>`).join('')}<button type="button" data-a="radd">Add another service or amount</button>`;
   calc();
@@ -223,22 +233,25 @@ function calc() {
   const l = eLines(), tot = lineSum({ l }), co = P($('#bco').value) || null, chg = JSON.stringify(l) !== JSON.stringify(E.l0 ||= JSON.stringify(E.l) === '[]' ? [] : E.l) || co !== E.co;
   E.np = E.h && !chg ? E.pay : co ?? tot; E.nl = l; E.nco = co; E.chg = chg;
   if (!E.manE && E.t) { const m = services().reduce((t, s) => t + (E.q[s.id] && s.c !== 'TO' ? E.q[s.id] * s.d : 0), 0); E.e = m2t(t2m(E.t) + (m || 45)); $('#be').value = E.e; }
-  const clash = E.t && E.py ? bookings().filter(b => b.id !== E.id && b.st !== 'x' && b.d === E.d && b.py === E.py && b.t && t2m(b.t) < t2m(E.e) && t2m(b.e || m2t(t2m(b.t) + 45)) > t2m(E.t)) : [];
-  $('#btot').innerHTML = `<p class="total"><span>Total to pay</span><b>${money(num(E.np))}</b></p><p class="sub">Services ${money(tot)} incl. VAT${co ? ', charged as a combo at ' + money(co) : ''}</p>${clash.length ? `<p class="note warn">${esc(E.py)} already has ${clash.map(b => esc(b.cl) + ' at ' + b.t).join(', ')}. You can still save.</p>` : ''}`;
+  const clash = clashOf({ id: E.id, d: E.d, t: E.t, e: E.e, py: E.py, st: E.st });
+  $('#btot').innerHTML = `<p class="total"><span>Total to pay</span><b>${money(num(E.np))}</b></p><p class="sub">Services ${money(tot)} incl. VAT${co ? ', charged as a combo at ' + money(co) : ''}</p>${clash.length ? `<p class="note warn">${esc(E.py)} is already booked: ${clash.map(b => esc(b.cl) + ' ' + b.t + '–' + m2t(endOf(b))).join(', ')}. Choose another time or physio.</p>` : ''}`;
 }
 function saveBooking(extra = {}) {
   const cn = norm($('#bcl').value); if (!cn) { $('#bcl').focus(); return toast('Choose or type the client’s name.', 1); }
   if (!E.d) return toast('Choose a date.', 1); if (E.t && E.e && t2m(E.e) <= t2m(E.t)) return toast('The end time must be after the start time.', 1);
   calc(); if (E.isNew && !E.nl.length && !E.nco) return toast('Choose at least one service.', 1);
+  if (E.isNew && !$('#bpy').value && E.nl.some(l => ['FN', 'FA', 'TC', 'EC', 'TS'].includes(l.c))) { $('#bpy').focus(); return toast('Choose the physio for this session.', 1); }
   let c = clientBy(cn); if (!c && $('#bcl').dataset.new !== cn) { $('#bcl').focus(); $('#bcl').dispatchEvent(new Event('input')); return toast(`“${cn}” is not on the client list. Pick the client, or choose to add the name as new.`, 1); } const ct = norm($('#bct').value), rt = $('#brt').value;
-  if (!c) { c = { id: 'c' + hash(key(cn) + uid()), n: cn, gn: '', g: '', no: '', ct, rt, vn: '', em: '', ph: '', a: ['', '', ''] }; put('c', c); } else if ((!c.ct && ct) || (!c.rt && rt)) put('c', { ...c, ct: c.ct || ct, rt: c.rt || rt });
+  const was = S.b[E.id], isNewC = !c; if (!c) c = { id: 'c' + hash(key(cn) + uid()), n: cn, gn: '', g: '', no: '', ct, rt, vn: '', em: '', ph: '', a: ['', '', ''] }; const saveC = () => { if (isNewC) put('c', c); else if ((!c.ct && ct) || (!c.rt && rt)) put('c', { ...c, ct: c.ct || ct, rt: c.rt || rt }); };
   const b = { id: E.id, d: E.d, t: E.t, e: E.t ? E.e : '', py: $('#bpy').value, cl: c.n, ct, rt, l: E.nl, co: E.nco, cc: norm($('#bcc').value), pay: E.np, pd: P($('#bpd').value), m: $('#bm').value, rd: $('#brd').value, rn: norm($('#brn').value), inv: E.inv, st: E.st, h: E.h || 0, xo: 0, row: E.row || 0, ...(E.f ? { f: 1 } : {}), ...(E.h && !E.chg && E.tv != null ? { tv: E.tv } : {}), ...extra };
   if (b.pd && !b.rd) b.rd = E.h && b.pd === num(E.pd) ? '' : today();
   const list = [b], n = E.isNew ? +$('#brep').value : 1; let note = '';
-  for (let i = 1; i < n; i++) { const d = addD(b.d, i * 7); if (dayKind(d) !== dayKind(b.d) && services().some(s => E.q[s.id] && s.rule !== 'all')) { note = ' Weeks on a public holiday were left out, because another rate applies.'; continue; } list.push({ ...b, id: newId(d), d, pd: 0, m: '', rd: '', rn: '' }); }
-  put('b', list); if (E.isNew) { V.d = b.d; V.tab = 'cal'; } closeD(); render(); toast((E.isNew ? (list.length > 1 ? list.length + ' sessions booked for ' : 'Booked ') : 'Saved ') + c.n + '.' + note);
+  for (let i = 1; i < n; i++) { const d = addD(b.d, i * 7); if (dayKind(d, b.t) !== dayKind(b.d, b.t) && services().some(s => E.q[s.id] && s.rule !== 'all')) { note = ' Weeks on a public holiday were left out, because another rate applies.'; continue; } list.push({ ...b, id: newId(d), d, pd: 0, m: '', rd: '', rn: '' }); }
+  if (E.isNew || b.st !== was.st || ['d', 't', 'e', 'py'].some(f => (b[f] || '') !== (was[f] || ''))) { const bad = list.flatMap(x => clashOf(x).map(o => [x, o])); if (bad.length) return clashPop(bad); }
+  saveC(); put('b', list); if (E.isNew) { V.d = b.d; V.tab = 'cal'; } closeD(); render(); toast((E.isNew ? (list.length > 1 ? list.length + ' sessions booked for ' : 'Booked ') : 'Saved ') + c.n + '.' + note);
 }
 const newId = d => d.slice(0, 7).replace('-', '') + '-' + uid();
+const ownPy = () => U && physios().includes(U.n) ? U.n : '';
 const blank = (o = {}) => { const d = o.d || V.d; return { id: newId(d), d, t: '', e: '', py: '', cl: '', ct: 'Vital', rt: '', l: [], co: null, cc: '', pay: 0, pd: 0, m: '', rd: '', rn: '', inv: '', st: '', xo: 0, ...o }; };
 
 /* ---------- payments ---------- */
@@ -266,14 +279,14 @@ const cur = () => S.i[V.iv];
 const A = {
   tab: v => { V.tab = v; V.iv = null; render(); scrollTo(0, 0); }, view: v => { V.cal = v; remember(); render(); }, day: v => { V.d = v; V.cal = 'day'; render(); },
   nav: v => { if (v === '0') V.d = today(); else if (V.cal === 'month') { const d = toD(V.d.slice(0, 8) + '01'); d.setMonth(d.getMonth() + +v); V.d = iso(d); } else V.d = addD(V.d, v * (V.cal === 'week' ? 7 : 1)); render(); },
-  slot: (v, el, e) => { const y = e.clientY - el.getBoundingClientRect().top, m = Math.floor((H0 * 60 + y / PX * 60) / 30) * 30; bookDlg(blank({ d: v, t: m2t(m), py: el.dataset.p || V.ph }), true); },
-  book: () => bookDlg(blank({ t: '08:00', py: V.ph }), true), edit: v => S.b[v] && bookDlg(S.b[v]), close: closeD, askok: () => { closeD(); ASK(); },
-  qty: (v, el) => { el.dataset.q ? E.q[v] = +el.dataset.q : delete E.q[v]; const s = $('.db').scrollTop; drawSvc(); $('.db').scrollTop = s; }, radd: () => { E.rest.push({ c: 'OT', q: 1, r: 0 }); drawSvc(); }, rdel: v => { E.rest.splice(+v, 1); drawSvc(); },
+  slot: (v, el, e) => { const y = e.clientY - el.getBoundingClientRect().top, m = Math.floor((H0 * 60 + y / PX * 60) / 30) * 30; bookDlg(blank({ d: v, t: m2t(m), py: el.dataset.p || V.ph || ownPy() }), true); },
+  book: () => bookDlg(blank({ t: '08:00', py: V.ph || ownPy() }), true), edit: v => S.b[v] && bookDlg(S.b[v]), close: closeD, askok: () => { closeD(); ASK(); },
+  qty: (v, el) => { const s0 = services().find(s => s.id === v), pair = s0.cat && s0.rule !== 'all'; if (pair) services().filter(s => s.cat === s0.cat).forEach(s => delete E.q[s.id]); el.dataset.q ? E.q[v] = +el.dataset.q : delete E.q[v]; const s = $('.db').scrollTop; drawSvc(pair); $('.db').scrollTop = s; }, radd: () => { E.rest.push({ c: 'OT', q: 1, r: 0 }); drawSvc(); }, rdel: v => { E.rest.splice(+v, 1); drawSvc(); },
   bfull: () => { calc(); $('#bpd').value = num(E.np); if (!$('#brd').value) $('#brd').value = today(); if (!$('#bm').value) $('#bm').value = 'EFT'; }, bnone: () => { $('#bpd').value = ''; $('#bm').value = ''; $('#brd').value = ''; $('#brn').value = ''; },
   bsave: () => saveBooking(), bcancel: () => saveBooking({ st: E.st === 'x' ? '' : 'x' }),
   bdel: () => { const b = S.b[E.id]; ask('Delete booking', `Delete ${esc(b.cl)} on ${fd(b.d)} for good? Cancel the booking instead if you want to keep a record.`, 'Delete', () => { drop('b', b); render(); toast('Booking deleted.'); }); },
   bcopy: () => { const b = S.b[E.id]; bookDlg(blank({ cl: b.cl, ct: b.ct, rt: b.rt, py: b.py, t: b.t, e: b.e, l: b.l.filter(l => l.s), d: addD(b.d, 7) }), true); },
-  pay: v => payDlg([v]), unpay: v => unpay([v]), paysel: () => payDlg([...V.sel]), unpaysel: () => unpay([...V.sel]), payok: payOk, pg: v => { V.pg += +v; render(); }, cpg: v => { V.cpg += +v; render(); },
+  pay: v => payDlg([v]), unpay: v => unpay([v]), paysel: () => payDlg([...V.sel]), unpaysel: () => unpay([...V.sel]), payok: payOk, pg: v => { V.pg += +v; render(); }, apg: v => { V.apg += +v; render(); }, cpg: v => { V.cpg += +v; render(); },
   invsel: () => { const l = [...V.sel].map(i => S.b[i]).filter(b => b && !b.inv && due(b) > 0); if (!l.length) return toast('The selected transactions are already invoiced or have nothing to charge.', 1); const g = [...new Set(l.map(b => b.cl))], gr = [...new Set(l.map(b => (clientBy(b.cl) || {}).g || ''))]; newDraft(g.length === 1 ? g[0] : gr.length === 1 ? gr[0] : '', l.map(b => b.id)); },
   newinv: () => newDraft(), dcancel: () => { V.draft = null; render(); }, iv: v => { V.iv = v; render(); scrollTo(0, 0); }, ivback: () => { V.iv = null; render(); },
   issue: () => {
@@ -298,19 +311,26 @@ const A = {
   svcadd: () => { setCfg('services', [...svcRead(), { id: 's' + uid(), n: 'NEW SERVICE', f: 'PER SESSION', cat: '', r: 1, d: 45, q: Q3, ap: 'All Hours', c: 'OT', rule: 'all' }]); render(); }, svcdel: v => ask('Remove service', 'Remove this service from new bookings? Past sessions keep their amounts.', 'Remove', () => { setCfg('services', services().filter((s, i) => i !== +v)); render(); }),
   setsave: () => { const v = parseFloat($('#vat').value), h = $('#hols').value.split('\n').map(norm).filter(Boolean).map(x => ({ d: x.slice(0, 10), n: x.slice(11) || 'Public holiday' })); if (!(v >= 0 && v < 100) || h.some(x => !/^\d{4}-\d\d-\d\d$/.test(x.d))) return toast('Check the VAT rate and the dates (year-month-day).', 1); setCfg('physios', $('#phys').value.split('\n').map(norm).filter(Boolean)); setCfg('vat', v); setCfg('hols', h); render(); toast('Saved.'); },
   letsave: () => { const g = k => $('#l_' + k).value.split('\n').map(norm); setCfg('letter', Object.fromEntries(['left', 'right', 'bank', 'foot'].map(k => { const a = g(k), n = letter()[k].length; while (a.length < n) a.push(''); return [k, a.slice(0, 6)]; }))); render(); toast('Letterhead saved.'); },
-  xl: (v, b) => run(() => exportWorkbook(v === 'filtered' ? txList() : bookings(), v === 'filtered' ? 'Selection' : 'Database'), b), bk: (v, b) => run(() => saveFile(`Anita Bookings backup ${today()}.json`, JSON.stringify(snapshotAll()), 'application/json'), b),
+  xl: (v, b) => run(() => exportWorkbook(v === 'filtered' ? txList() : bookings(), v === 'filtered' ? 'Selection' : 'Database', v !== 'filtered'), b), bk: (v, b) => run(() => saveFile(`Anita Bookings backup ${today()}.json`, JSON.stringify(backupAll()), 'application/json'), b),
   toload: () => { closeD(); V.tab = 'data'; render(); }, check: v => { Object.assign(V, { tab: 'tx', st: v, q: '', from: '', to: '', pg: 0 }); render(); scrollTo(0, 0); },
   syncon: (v, b) => run(async () => { const r = norm($('#srepo').value).replace(/^https:\/\/github\.com\//, '').replace(/\.git$|\/$/g, ''), t = norm($('#stok').value); if (!/^[\w.-]+\/[\w.-]+$/.test(r) || !t) throw Error('Enter owner/repository and the access key.'); await store.connect(r, t); render(); toast('Connected and synced.'); }, b), syncnow: (v, b) => run(async () => { await store.sync(true); render(); }, b), syncoff: () => run(async () => { await store.disconnect(); render(); }),
-  retry: () => store.bad && store.retry(), lock: () => run(async () => { await store.flush(); location.reload(); })
+  retry: () => store.bad && store.retry(), lock: () => run(signOut), popok: () => $('#pop').close(), me: () => meDlg(), mecode: () => run(changeCode),
+  uadd: () => dlg('Add a user', `<div class="g2"><label>Name <input id="un"></label><label>Rights <select id="ur">${(isFull() ? ['user', 'admin', 'full'] : ['user']).map(r => opt(r, ROLE[r], 'user')).join('')}</select></label></div>`, '<button class="pri" data-a="uaddok">Add user</button>'),
+  uaddok: () => { const n = norm($('#un').value), r = $('#ur').value; if (!n) return toast('Enter a name.', 1); if (users().some(u => fold(u.n) === fold(n))) return toast(n + ' already has a profile.', 1); if (!isFull() && r !== 'user') return; const id = uid(); putUser(id, { n, role: r }, 'User added'); closeD(); render(); run(() => giveCode(id)); },
+  ucode: v => { const u = userBy(v); if (!mayManage(u) || u.id === U.id) return; u.k ? ask('New setup code', `${esc(u.n)}’s current access code stops working, and ${esc(u.n)} chooses a new one with the setup code.`, 'Make a setup code', () => run(() => giveCode(v))) : run(() => giveCode(v)); },
+  uoff: v => { const u = userBy(v); if (!mayManage(u) || u.id === U.id) return; ask('Block user', `${esc(u.n)} can no longer open the app. Past bookings and the audit trail keep the name.`, 'Block', () => { putUser(v, { off: 1, k: null, p: null }, 'User blocked'); render(); }); },
+  uon: v => { const u = userBy(v); if (!mayManage(u)) return; putUser(v, { off: 0 }, 'User unblocked'); render(); run(() => giveCode(v)); },
+  ufile: (v, b) => run(async () => saveFile(`Vital Bookings setup ${userBy(v).n}.json`, await store.setupFile(), 'application/json'), b)
 };
 const svcRead = () => $$('[data-svc]').map(tr => { const g = k => norm($(`[data-k=${k}]`, tr).value), o = services()[+tr.dataset.svc], rule = g('rule'); return { ...o, n: g('n'), f: g('f'), cat: g('cat'), r: P(g('r')), d: parseInt(g('d')) || 45, c: g('c'), rule, ap: rule === o.rule ? o.ap : { normal: MF, after: 'Weekdays outside 8:00-17:00, Saturdays, Sundays and South African Public Holidays', all: 'All Hours' }[rule] }; });
 /* Records from a backup: merge, then save only what was new. */
 function takeAll(o) {
   if (!o || o.app !== 'anita-bookings') throw Error('That is not a backup from this app.');
-  const before = {}; for (const k of 'bcig') before[k] = Object.fromEntries(Object.entries(S[k]).map(([i, r]) => [i, r.u])); const n = merge(o);
-  for (const k of 'bcig') { const l = Object.values(S[k]).filter(r => before[k][r.id] !== r.u); if (l.length) store.save(k, l); } return n;
+  Object.keys(o.g || {}).filter(i => i.startsWith('u-')).forEach(i => delete o.g[i]);
+  const before = {}; for (const k of KINDS) before[k] = Object.fromEntries(Object.entries(S[k]).map(([i, r]) => [i, r.u])); const n = merge(o);
+  for (const k of KINDS) { const l = Object.values(S[k]).filter(r => before[k][r.id] !== r.u); if (l.length) store.save(k, l); } audit({ ac: 'Backup loaded', det: n + ' records added or updated' }); return n;
 }
-document.addEventListener('click', e => { const el = e.target.closest('[data-a]'); if (!el || el.disabled) return; const f = A[el.dataset.a]; if (f) f(el.dataset.v, el, e); });
+document.addEventListener('click', e => { const el = e.target.closest('[data-a]'); if (!el || el.disabled) return; const f = A[el.dataset.a]; if (ADMIN.includes(el.dataset.a) && !isAdmin()) return toast('Only an administrator can do this.', 1); if (f) f(el.dataset.v, el, e); });
 document.addEventListener('pick', e => {
   const i = e.target.id, n = e.detail;
   if (i === 'bcl') { const c = clientBy(n); if (c) { if (c.ct) $('#bct').value = c.ct; if (c.rt) { $('#brt').value = c.rt; E.rt = c.rt; } else if (E.isNew) { const p = bookings().filter(b => b.cl === c.n && b.ct).pop(); if (p && !$('#bct').value) $('#bct').value = p.ct; } drawSvc(1); } }
@@ -318,13 +338,14 @@ document.addEventListener('pick', e => {
 });
 document.addEventListener('input', e => {
   const i = e.target.id, v = e.target.value, d = e.target.dataset;
-  if (i === 'txq') { V.q = v; V.pg = 0; render(); } else if (i === 'cq') { V.cq = v; V.cpg = 0; render(); } else if (i === 'bco') calc();
+  if (i === 'auq') { V.auq = v; V.apg = 0; render(); } else if (i === 'txq') { V.q = v; V.pg = 0; render(); } else if (i === 'cq') { V.cq = v; V.cpg = 0; render(); } else if (i === 'bco') calc();
   else if (d.rate) { E.r[d.rate] = P(v); calc(); } else if (d.rr) { E.rest[d.rr].q = 1; E.rest[d.rr].r = P(v); calc(); } else if (d.rn) { const n = norm(v); n ? E.rest[d.rn].n = n : delete E.rest[d.rn].n; calc(); }
 });
 document.addEventListener('change', async e => {
   const t = e.target, i = t.id, v = t.value, d = t.dataset, D = V.draft;
   if (d.sel) { t.checked ? V.sel.add(d.sel) : V.sel.delete(d.sel); render(); } else if (i === 'txall') { txList().forEach(b => t.checked ? V.sel.add(b.id) : V.sel.delete(b.id)); render(); }
-  else if (i === 'asg' && v) { const l = [...V.sel].map(x => S.b[x]).filter(b => b && b.py !== v); if (l.length) put('b', l.map(b => ({ ...b, py: v }))); V.sel.clear(); render(); toast(`${v} assigned to ${l.length} ${l.length === 1 ? 'session' : 'sessions'}.`); }
+  else if (i === 'asg' && v) { const l = [...V.sel].map(x => S.b[x]).filter(b => b && b.py !== v).map(b => ({ ...b, py: v })), bad = l.flatMap(x => clashOf(x, l).map(o => [x, o])); if (bad.length) { render(); return clashPop(bad); } if (l.length) put('b', l); V.sel.clear(); render(); toast(`${v} assigned to ${l.length} ${l.length === 1 ? 'session' : 'sessions'}.`); }
+  else if (t.dataset.role) { const u = userBy(t.dataset.role); if (isFull() && u.id !== U.id) putUser(u.id, { role: v }, 'User rights changed'); render(); } else if (i === 'auu' || i === 'aut' || i === 'auf' || i === 'auz') { V[i] = v; V.apg = 0; render(); }
   else if (i === 'txf') { V.from = v; V.pg = 0; render(); } else if (i === 'txt') { V.to = v; V.pg = 0; render(); } else if (i === 'txs') { V.st = v; V.pg = 0; render(); }
   else if (i === 'cald' && v) { V.d = v; render(); } else if (i === 'calph') { V.ph = v; render(); }
   else if (i === 'sf') { V.sf = v; render(); } else if (i === 'sto') { V.sto = v || today(); render(); } else if (i === 'so') { V.so = t.checked; render(); }
@@ -332,16 +353,80 @@ document.addEventListener('change', async e => {
   else if (d.dsel) { t.checked ? D.ids.add(d.dsel) : D.ids.delete(d.dsel); render(); } else if (t.name === 'dvt') { D.vt = v; render(); } else if (i === 'dfrom' || i === 'dto') { D[i.slice(1)] = v; D.ids = new Set(pool().map(b => b.id)); render(); } else if (i === 'dd' && v) { D.d = v; render(); } else if (/^d[di]l\d$/.test(i)) { D[i.slice(1, 3)][+i[3]] = v; render(); } else if (i === 'dvn') { D.vn = norm(v); render(); } else if (i === 'dfee') { D.fee = v; render(); }
   else if (i === 'fxl' && t.files[0]) run(async () => { toast('Reading workbook…'); const R = await readWorkbook(await t.files[0].arrayBuffer()); applyImport(R); V.imp = { b: R.b, c: R.c, skipped: R.skipped }; render(); toast('Workbook loaded.'); }); else if (i === 'fbk' && t.files[0]) run(async () => { const n = takeAll(JSON.parse(await t.files[0].text())); render(); toast(n + ' records added or updated.'); });
 });
-let rq; onChange = () => { clearTimeout(rq); rq = setTimeout(() => { if (!$('#app').hidden && !['rate'].includes(V.tab) && !(V.tab === 'inv' && V.draft) && !(document.activeElement.dataset && 'combo' in document.activeElement.dataset)) render(); }, 60); };
-const open = () => { $('#gate').hidden = true; $('#app').hidden = false; if (!bookings().length && !clients().length) V.tab = 'data'; render(); syncLabel(); };
+let rq; onChange = () => { clearTimeout(rq); rq = setTimeout(() => { if (!$('#app').hidden && !['rate'].includes(V.tab) && !$('#dlg').open && !(V.tab === 'inv' && V.draft) && !(document.activeElement.dataset && 'combo' in document.activeElement.dataset)) render(); }, 60); };
+const open = () => { $('#gate').hidden = true; $('#app').hidden = false; V.tab = isAdmin() && !clients().length ? 'data' : 'cal'; V.sel.clear(); V.draft = null; render(); syncLabel(); };
+
+/* ---------- double bookings ---------- */
+function clashPop(bad) {
+  const lines = bad.slice(0, 6).map(([x, o]) => `<li><b>${esc(x.py)}</b> already has <b>${esc(o.cl)}</b> on ${fd(o.d)} from <b>${o.t} to ${m2t(endOf(o))}</b>${o.by ? ', booked by ' + esc(o.by) : ''}.</li>`).join(''), x = bad[0][0];
+  let free = endOf(bad[0][1]), len = endOf(x) - t2m(x.t), c; while (free + len < 1439 && (c = clashOf({ ...x, t: m2t(free), e: m2t(free + len) })).length) free = Math.max(...c.map(endOf));
+  $('#pop').innerHTML = `<h2>Physio already booked</h2><p>This booking was not saved.</p><ul>${lines}</ul>${bad.length > 6 ? `<p>And ${bad.length - 6} more.</p>` : ''}${bad.length === 1 && free + len < 1439 ? `<p>${esc(x.py)} is next free for ${len} minutes from <b>${m2t(free)}</b>.</p>` : ''}<button class="pri" data-a="popok">OK, choose another time or physio</button>`;
+  $('#pop').showModal();
+}
+/* Two people can book the same slot while one is offline; show it as soon as the records meet. */
+function clashBar() {
+  const t = today(), seen = new Set(), l = []; bookings().filter(b => b.d >= t && b.t && b.py && b.st !== 'x').forEach(b => clashOf(b).forEach(o => { const k = [b.id, o.id].sort().join(); if (!seen.has(k)) { seen.add(k); l.push([b, o]); } }));
+  return l.length ? `<div class="note warn"><b>Double booking to fix.</b> Made on two devices before they synced: ${l.slice(0, 5).map(([b, o]) => `${esc(b.py)}, ${fd(b.d)}: <button class="lnk" data-a="edit" data-v="${b.id}">${esc(b.cl)} ${b.t}</button> and <button class="lnk" data-a="edit" data-v="${o.id}">${esc(o.cl)} ${o.t}</button>`).join('; ')}</div>` : '';
+}
+const history = b => { const l = live('a').filter(a => a.ref === b.id).sort((x, y) => y.ts - x.ts); return `<details class="hist"><summary>${b.by ? `Booked by ${esc(b.by)}, ${sTime(b.at)}` : b.h ? 'From the workbook' : 'Booked before profiles were added'}${b.mb ? `. Last changed by ${esc(b.mb)}, ${sTime(b.ma)}` : ''}</summary>${l.map(a => `<p><b>${sTime(a.ts)} ${esc(a.by)}</b>: ${esc(a.ac)}${a.det ? '. ' + esc(a.det) : ''}</p>`).join('') || '<p>No changes recorded.</p>'}</details>`; };
+
+/* ---------- users ---------- */
+function usr() {
+  return `<div class="bar"><h1>Users</h1><button class="pri" data-a="uadd">Add a user</button></div><p class="lead">Each person chooses a private access code the first time they open the app. ${isFull() ? '' : 'You can manage the profiles with User rights. '}Codes are never shown or stored; if someone forgets theirs, make them a new setup code.</p>
+  <div class="scroll"><table class="tbl stack"><thead><tr><th>Name<th>Rights<th>Access code<th></tr></thead><tbody>${users().map(u => `<tr><td><b>${esc(u.n)}</b>${u.id === U.id ? ' (you)' : ''}<td>${isFull() && u.id !== U.id ? `<select data-role="${u.id}" aria-label="Rights for ${esc(u.n)}">${Object.keys(ROLE).map(r => opt(r, ROLE[r], u.role)).join('')}</select>` : ROLE[u.role]}<td>${u.off ? 'Blocked' : u.k ? 'Chosen' : u.p ? 'Setup code given, not used yet' : 'Needs a setup code'}<td>${u.id === U.id ? '<button data-a="mecode">Change my code</button>' : !mayManage(u) ? '' : u.off ? `<button data-a="uon" data-v="${u.id}">Unblock</button>` : `<button data-a="ucode" data-v="${u.id}">${u.k ? 'Reset code' : 'Make setup code'}</button> <button class="quiet" data-a="uoff" data-v="${u.id}">Block</button>`}</tr>`).join('')}</tbody></table></div>
+  <h2>What each level can do</h2><ul class="hol"><li><b>Full administrator:</b> everything, including the profiles and rights of other administrators.</li><li><b>Administrator:</b> everything in the practice’s daily work, rates and setup, Data Input, Excel downloads, the audit trail, deleting, cancelling invoices, and the profiles with User rights.</li><li><b>User:</b> the calendar, bookings, clients, payments, invoices and statements.</li></ul>`;
+}
+async function giveCode(id) {
+  const c = setupCode(), p = await wrap(cleanSetup(c), store.raw), u = userBy(id); putUser(id, { p, k: null }, 'Setup code made'); render();
+  dlg('Setup code for ' + esc(u.n), `<p class="code">${c}</p><p>${esc(u.n)} uses this once, chooses the name ${esc(u.n)} on the opening screen, and then picks a private access code.</p>${HOST === 'github' ? `<p><b>On a device that does not have the app’s records yet,</b> ${esc(u.n)} also needs the setup file below. Send the file and the code separately, for example the file by email and the code by phone.</p>` : `<p>${esc(u.n)} also needs this page shared to their own Claude account, as a Contributor.</p>`}`, `${HOST === 'github' ? `<button class="pri" data-a="ufile" data-v="${id}">Download setup file</button>` : ''}<button data-a="close">Done</button>`);
+}
+function meDlg() { dlg(esc(U.n), `<p>Signed in as <b>${esc(U.n)}</b>, ${ROLE[U.role].toLowerCase()}. Everything you book or change is recorded under your name, so log out when someone else uses this device.</p>`, '<button class="pri" data-a="lock">Log out</button><button data-a="mecode">Change my access code</button>'); }
+const codeForm = (b, t) => `<label>${t} <input id="nc1" type="password" minlength="8" autocomplete="new-password"></label><label>Repeat it <input id="nc2" type="password" autocomplete="new-password"></label>`;
+function newCode() { const a = $('#nc1').value, b = $('#nc2').value; if (a.length < 8) throw Error('Use at least 8 characters.'); if (a !== b) throw Error('The two codes are not the same.'); return a; }
+async function changeCode() {
+  if (!$('#oc')) return dlg('Change my access code', `<label>Current access code <input id="oc" type="password" autocomplete="current-password"></label>${codeForm(0, 'New access code, at least 8 characters')}`, '<button class="pri" data-a="mecode">Save new code</button>');
+  try { await unwrap($('#oc').value, userBy(U.id).k); } catch { throw Error('The current access code is wrong.'); }
+  putUser(U.id, { k: await wrap(newCode(), store.raw), p: null }, 'Access code changed'); closeD(); toast('Your access code is changed.');
+}
+
+/* ---------- audit trail ---------- */
+function aud() {
+  const q = fold(V.auq || ''), all = live('a').sort((a, b) => b.ts - a.ts), l = all.filter(a => (!V.auu || a.by === V.auu) && (!V.aut || a.ac === V.aut) && (!V.auf || iso(new Date(a.ts)) >= V.auf) && (!V.auz || iso(new Date(a.ts)) <= V.auz) && (!q || fold([a.cl, a.det, a.py, a.by, a.ac].join(' ')).includes(q))), n = 80, pages = Math.max(1, Math.ceil(l.length / n)); V.apg = Math.min(V.apg || 0, pages - 1);
+  const un = f => [...new Set(all.map(a => a[f]).filter(Boolean))].sort();
+  return `<div class="bar"><h1>Audit trail</h1><button data-a="xl" data-v="all">Download Excel</button></div><div class="row filt"><input type="search" id="auq" placeholder="Search client, physio or detail" value="${esc(V.auq || '')}" aria-label="Search"><select id="auu" aria-label="User">${opt('', 'All users', V.auu || '')}${un('by').map(x => opt(x, x, V.auu)).join('')}</select><select id="aut" aria-label="Action">${opt('', 'All actions', V.aut || '')}${un('ac').map(x => opt(x, x, V.aut)).join('')}</select><label>From <input type="date" id="auf" value="${V.auf || ''}"></label><label>To <input type="date" id="auz" value="${V.auz || ''}"></label></div>
+  ${l.length ? `<div class="scroll"><table class="tbl stack"><thead><tr><th>When<th>User<th>Action<th>Client<th>Session<th>Physio<th>Details</tr></thead><tbody>${l.slice(V.apg * n, V.apg * n + n).map(a => `<tr><td>${sTime(a.ts)}<td><b>${esc(a.by)}</b><td>${esc(a.ac)}<td>${a.ref && S.b[a.ref] && !S.b[a.ref].x ? `<button class="lnk" data-a="edit" data-v="${a.ref}">${esc(a.cl)}</button>` : esc(a.cl)}<td>${a.d ? fd(a.d) + (a.t ? ' ' + a.t : '') : ''}<td>${esc(a.py)}<td>${esc(a.det)}</tr>`).join('')}</tbody></table></div><div class="row pg"><button data-a="apg" data-v="-1" ${V.apg ? '' : 'disabled'}>Newer</button><span>Page ${V.apg + 1} of ${pages}, ${l.length} entries</span><button data-a="apg" data-v="1" ${V.apg < pages - 1 ? '' : 'disabled'}>Older</button></div>` : '<p class="empty">Nothing recorded for this choice.</p>'}`;
+}
+
+/* ---------- opening screen ---------- */
+let idle; const wake = () => { clearTimeout(idle); if (U) idle = setTimeout(signOut, 20 * 60000); };
+['click', 'keydown', 'touchstart'].forEach(e => document.addEventListener(e, wake, { passive: true }));
+async function signOut() { if (!U) return; audit({ ac: 'Logged out' }); if (store.flush) { await store.flush(); await store.sync(); return location.reload(); } U = null; closeD(); $('#app').hidden = true; gate(); }
+const enter = (u, ac) => { U = u; audit({ ac }); try { localStorage.setItem('ab-who', u.id); } catch { } store.begin(); open(); wake(); };
+function gate(step, o = {}) {
+  const G = $('#gate'), L = users().filter(u => !u.off), set = L.some(u => u.k), has = o.has ?? gate.has; gate.has = has; G.hidden = false; let last = ''; try { last = localStorage.getItem('ab-who') || ''; } catch { }
+  const form = (t, body, btn, f, more = '') => { G.innerHTML = `<form class="gate"><img src="logo.png" alt="Vital Recovery"><h1>${t}</h1>${body}<button class="pri">${btn}</button><p id="gerr" role="alert"></p>${more}</form>`; $('form', G).onsubmit = async e => { e.preventDefault(); const b = $('.pri', G), er = $('#gerr'); er.textContent = ''; b.disabled = true; try { await f(); } catch (x) { er.textContent = x.name === 'OperationError' ? 'That code is not right. Check it and try again.' : x.message; } if (b.isConnected) b.disabled = false; }; };
+  const who = l => `<label>Your name <select id="gw">${opt('', 'Choose your name', last)}${l.map(u => opt(u.id, u.n, last)).join('')}</select></label>`, me = () => { const u = L.find(x => x.id === $('#gw').value); if (!u) throw Error('Choose your name.'); return u; };
+  const choose = (u, raw, ac) => form('Welcome, ' + esc(u.n), `<p>Choose your own access code. You enter it each time you open the app. Keep it to yourself, because bookings are recorded under your name.</p>${codeForm(0, 'Your access code, at least 8 characters')}`, 'Save and open', async () => { const k = await wrap(newCode(), raw); if (has) await store.use(raw); else await store.create(raw); U = userBy(u.id); putUser(u.id, { k, p: null }, 'Access code chosen'); if (store.flush) await store.flush(); enter(userBy(u.id), ac); });
+  if (store.old && step !== 'first') return form('Booking calendar', '<p>Each person now has their own profile. Den or Beunda goes first: enter the access code you used until now.</p><label>Access code used until now <input id="code" type="password" autocomplete="current-password"></label>', 'Continue', async () => { await store.openOld($('#code').value); store.old = false; gate('first', { has: false }); });
+  if (!set) {
+    const setup = HOST === 'github' ? '<hr><p><b>Not Den or Beunda?</b> Open the setup file you were sent:</p><input type="file" id="sfile" accept=".json" aria-label="Setup file">' : '';
+    form('Booking calendar', `<p>First time here. A full administrator sets up the practice, then gives everyone else a setup code.</p>${who(L.filter(u => u.role === 'full'))}`, 'Set up the practice', async () => { const u = me(); choose(u, rnd(32), 'Practice set up'); }, step === 'first' ? '' : setup);
+    const s = $('#sfile'); if (s) s.onchange = async () => { try { await store.takeSetup(await s.files[0].text()); await store.look(); gate('', { has: true }); } catch (x) { $('#gerr').textContent = x instanceof SyntaxError ? 'That is not a setup file from this app.' : x.message; } }; return;
+  }
+  form('Booking calendar', `${who(L)}<label id="gl">Access code <input id="code" type="password" autocomplete="current-password"></label><p id="gh" class="sub"></p>`, 'Open', async () => {
+    const u = me(), c = $('#code').value;
+    if (u.k) { const raw = await unwrap(c, u.k); await store.use(raw); const v = userBy(u.id); if (!v || v.off) throw Error('This profile is blocked. Speak to Den or Beunda.'); return enter(v, 'Logged in'); }
+    if (u.p) { const raw = await unwrap(cleanSetup(c), u.p); return choose(u, raw, 'Logged in'); }
+    throw Error(`${u.n} needs a setup code first. Ask Den, Beunda${u.role === 'user' ? ', Celine or Anita' : ''} to make one on the Users tab.`);
+  });
+  const hint = () => { const u = L.find(x => x.id === $('#gw').value), n = u && !u.k; $('#gl').firstChild.textContent = n ? 'Setup code ' : 'Access code '; $('#code').type = n ? 'text' : 'password'; $('#gh').textContent = n ? 'First time: enter the setup code you were given, then choose your own access code.' : ''; }; $('#gw').onchange = hint; hint();
+}
 
 /* ---------- start ---------- */
-if (HOST === 'claude') { store = claudeStore(); store.start(err => { if (err) $('#gate').innerHTML = `<div class="gate"><img src="logo.png" alt="Vital Recovery"><p>${esc(err)}</p></div>`; else open(); }); }
+const stop = t => $('#gate').innerHTML = `<div class="gate"><img src="logo.png" alt="Vital Recovery"><p>${esc(t)}</p></div>`;
+if (HOST === 'claude') { store = claudeStore(); store.start(err => err ? stop(err) : gate('', { has: true })); }
 else {
-  store = githubStore(); addEventListener('beforeunload', () => store.flush && !$('#app').hidden && store.flush());
+  store = githubStore(); addEventListener('beforeunload', () => U && store.flush());
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { });
-  store.hasLocal().then(has => {
-    $('#gate').innerHTML = `<form class="gate"><img src="logo.png" alt="Vital Recovery"><h1>Booking calendar</h1><p>${has ? 'Enter the practice’s access code.' : 'First time on this device. Choose an access code of at least 8 characters, or enter the practice’s code if it already uses the app. The code encrypts the client records and cannot be recovered, so keep it safe.'}</p><label>Access code <input id="code" type="password" minlength="${has ? 1 : 8}" required autocomplete="${has ? 'current' : 'new'}-password"></label>${has ? '' : '<label>Repeat the code <input id="code2" type="password" required autocomplete="new-password"></label>'}<button class="pri">${has ? 'Open' : 'Start'}</button><p id="gerr" role="alert"></p></form>`;
-    $('#gate form').onsubmit = async e => { e.preventDefault(); const c = $('#code').value, b = $('#gate button'); $('#gerr').textContent = ''; if (!has && c !== $('#code2').value) return $('#gerr').textContent = 'The two codes are not the same.'; b.disabled = true; try { if (has) await store.unlock(c); else { await store.create(c); store.begin(); } open(); } catch (x) { $('#gerr').textContent = x.name === 'OperationError' ? 'That code does not open the records on this device.' : x.message; b.disabled = false; } };
-  }).catch(() => $('#gate').innerHTML = '<div class="gate"><p>This browser does not allow the app to keep records. Leave private browsing and open it again.</p></div>');
+  store.look().then(has => gate('', { has })).catch(() => stop('This browser does not allow the app to keep records. Leave private browsing and open it again.'));
 }

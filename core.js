@@ -64,11 +64,16 @@ function holidays(y) {
   return hc[y] = o;
 }
 const holiday = d => holidays(+d.slice(0, 4))[d] || (cfg('hols', []).find(h => h.d === d) || {}).n || '';
-/* After hours = weekends, public holidays, and weekdays before 8:00 or from 17:00, going by the start time. */
-function dayKind(d, t) { const w = toD(d).getDay(), m = t ? t2m(t) : 480; return w === 0 || w === 6 || holiday(d) || m < 480 || m >= 1020 ? 'after' : 'normal'; }
+/* After hours = weekends and public holidays, or more than half of the session falling before 8:00 or after 17:00 on a weekday. */
+function dayKind(d, t, len = 45) {
+  const w = toD(d).getDay(); if (w === 0 || w === 6 || holiday(d)) return 'after'; if (!t) return 'normal';
+  const s = t2m(t), inside = Math.max(0, Math.min(s + len, 1020) - Math.max(s, 480)); return len - inside > len / 2 ? 'after' : 'normal';
+}
+/* Of n sessions back to back from time t, how many are after hours. */
+const afterCount = (d, t, n, len = 45) => { let c = 0; for (let i = 0; i < n; i++) if (dayKind(d, t && m2t(t2m(t) + i * len), len) === 'after') c++; return c; };
 
 /* ---------- state: three collections of records, each {…, u: time changed, x: 1 if deleted} ---------- */
-const S = { b: {}, c: {}, i: {}, g: {} };
+const S = { b: {}, c: {}, i: {}, g: {}, a: {} }, KINDS = ['b', 'c', 'i', 'g', 'a'];
 const cfg = (k, d) => S.g[k] && !S.g[k].x ? S.g[k].v : d;
 /* Practice rule: only foreign athletes have an after-hours rate. Every other client pays the normal rate at all hours. */
 const foreign = c => /foreign/i.test(c || '');
@@ -84,25 +89,72 @@ const due = b => b.st === 'x' ? 0 : num(b.pay);
 const out = b => b.st === 'x' ? 0 : r2(num(b.pay) - num(b.pd));
 const status = b => b.st === 'x' ? 'cancelled' : out(b) < -.005 ? 'over' : out(b) < .005 ? (num(b.pay) || num(b.pd) ? 'paid' : 'nil') : num(b.pd) > 0 ? 'part' : 'unpaid';
 const STN = { cancelled: 'Cancelled', over: 'Overpaid', paid: 'Paid', nil: 'No charge', part: 'Part paid', unpaid: 'Not paid' };
-const docOf = (k, r) => k === 'b' ? 'b-' + r.id.slice(0, 6) : k === 'i' ? 'i-' + r.id.slice(0, 6) : k === 'c' ? 'c-' + (parseInt(r.id.slice(-2), 36) % 8) : 'g';
+const docOf = (k, r) => k === 'b' ? 'b-' + r.id.slice(0, 6) : k === 'i' ? 'i-' + r.id.slice(0, 6) : k === 'c' ? 'c-' + (parseInt(r.id.slice(-2), 36) % 8) : k === 'a' ? 'a-' + r.id.slice(0, 7) : 'g';
 
 let store, onChange = () => { };
-function put(k, recs, at) {                              // save one or more records everywhere; at = 1 for workbook rows, so any later edit wins
+/* ---------- people ---------- */
+/* full = everything, including other administrators; admin = runs the practice and the physios' profiles; user = bookings and payments */
+const USERS0 = [['den', 'Den', 'full'], ['beunda', 'Beunda', 'full'], ['celine', 'Celine', 'admin'], ['anita', 'Anita', 'admin'], ['karien', 'Karien', 'user'], ['samantha', 'Samantha', 'user'], ['anje', 'Anje', 'user'], ['lizhan', 'Lizhan', 'user']];
+const ROLE = { full: 'Full administrator', admin: 'Administrator', user: 'User' };
+let U = null;
+const users = () => { const m = {}; USERS0.forEach(([id, n, role]) => m[id] = { id, n, role }); Object.values(S.g).forEach(r => { if (r.id.startsWith('u-') && !r.x) { const id = r.id.slice(2); m[id] = { ...m[id], ...r.v, id }; } }); return Object.values(m); };
+const userBy = id => users().find(u => u.id === id);
+const isAdmin = () => !!U && U.role !== 'user', isFull = () => !!U && U.role === 'full';
+const mayManage = u => isFull() || (isAdmin() && u.role === 'user');
+function putUser(id, ch, act) { const { id: _, ...v } = { ...(userBy(id) || {}), ...ch }; put('g', { id: 'u-' + id, v }, 0, act); }
+
+/* ---------- audit trail: who did what, written with every change and never edited ---------- */
+const sTime = ms => { const d = new Date(ms); return dmy(iso(d)) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()); };
+const FLD = { cl: ['Client'], d: ['Date', dmy], t: ['Start'], e: ['End'], py: ['Physio'], ct: ['Client type'], rt: ['Rate type'], co: ['Combo price', v => v ? money(v) : ''], cc: ['Combo comment'], pay: ['To pay', money], pd: ['Paid', money], m: ['Method'], rd: ['Receipt date', dmy], rn: ['Receipt number'], inv: ['Invoice'] };
+function auditOf(k, o, r, act) {
+  if (k === 'a') return [];
+  const A = (ac, det, x = {}) => [{ ac, det, ...x }];
+  if (k === 'b') {
+    const s = r.x ? o || r : r, at = { ref: r.id, cl: s.cl || '', d: s.d || '', t: s.t || '', py: s.py || '' };
+    if (r.x) return A('Booking deleted', o ? desc(o) + ', ' + money(num(o.pay)) : '', at);
+    if (!o) return A(r.f ? 'Transfer fee added' : 'Booked', desc(r) + ', ' + money(num(r.pay)) + (r.e ? ', until ' + r.e : '') + (r.pd ? ', paid ' + money(r.pd) : ''), at);
+    const ch = Object.entries(FLD).filter(([f]) => (o[f] || '') !== (r[f] || '')).map(([f, [n, s = String]]) => `${n}: ${o[f] ? s(o[f]) : 'blank'} to ${r[f] ? s(r[f]) : 'blank'}`);
+    if (desc(o) !== desc(r)) ch.push(`Services: ${desc(o)} to ${desc(r)}`);
+    if ((o.st || '') !== (r.st || '')) return A(r.st === 'x' ? 'Booking cancelled' : 'Booking restored', ch.join('; '), at);
+    if (!ch.length) return [];
+    return A(num(o.pd) !== num(r.pd) ? (num(r.pd) > num(o.pd) ? 'Marked as paid' : 'Marked as not paid') : (o.inv || '') !== (r.inv || '') ? (r.inv ? 'Invoiced' : 'Removed from invoice') : 'Booking changed', ch.join('; '), at);
+  }
+  if (k === 'c') return A(r.x ? 'Client deleted' : o ? 'Client changed' : 'Client added', o && !r.x && o.n !== r.n ? `Name: ${o.n} to ${r.n}` : '', { cl: r.n });
+  if (k === 'i') return A(r.st === 'x' ? 'Invoice cancelled' : 'Invoice issued', `${r.no}, ${money(invTotals(r).inc)} incl. VAT, ${vatLabel(r)}`, { cl: r.bt, d: r.d });
+  return A(act || { services: 'Rates changed', physios: 'Physio list changed', vat: 'VAT rate changed', hols: 'Extra holidays changed', letter: 'Letterhead changed' }[r.id] || 'Setup changed', act && r.v ? r.v.n || '' : '');
+}
+function audit(list) { const ts = Date.now(), p = iso(new Date()).replace(/-/g, ''), l = [].concat(list).map(x => ({ id: p + '-' + uid(), ts, u: ts, by: U ? U.n : '', cl: '', d: '', t: '', py: '', det: '', ref: '', ...x })); l.forEach(r => S.a[r.id] = r); store.save('a', l); }
+
+/* ---------- one physio, one client at a time ---------- */
+const endOf = b => b.e ? t2m(b.e) : t2m(b.t) + 45;
+const clashOf = (b, also = []) => !b.t || !b.py || b.st === 'x' ? [] : [...bookings().filter(o => !also.some(a => a.id === o.id)), ...also].filter(o => o.id !== b.id && o.st !== 'x' && o.d === b.d && o.py === b.py && o.t && t2m(o.t) < endOf(b) && endOf(o) > t2m(b.t));
+
+function put(k, recs, at, act) {                              // save one or more records everywhere; at = 1 for workbook rows, so any later edit wins
   recs = [].concat(recs); const u = at || Date.now();
-  recs.forEach(r => { r.u = Math.max(u, ((S[k][r.id] || {}).u || 0) + 1); S[k][r.id] = r; });
-  store.save(k, recs); onChange();
+  const notes = [];
+  recs.forEach(r => {
+    const o = S[k][r.id];
+    if (!at) {
+      const n = auditOf(k, o, r, act); notes.push(...n);
+      if (k === 'b' && !r.x) { if (!o) { r.by = U ? U.n : ''; r.at = u; } else { r.by = o.by || ''; r.at = o.at || 0; r.mb = n.length && U ? U.n : o.mb || ''; r.ma = n.length ? u : o.ma || 0; } }
+    }
+    r.u = Math.max(u, ((o || {}).u || 0) + 1); S[k][r.id] = r;
+  });
+  store.save(k, recs); if (notes.length) audit(notes); onChange();
 }
 const setCfg = (id, v, at) => put('g', { id, v }, at);
 const drop = (k, r) => put(k, { id: r.id, x: 1, ...(k === 'c' ? { n: r.n } : {}), ...(k === 'b' ? { d: r.d, l: [] } : {}) });
 function merge(from) {                                   // newest change of each record wins
   let n = 0;
-  for (const k of ['b', 'c', 'i', 'g']) for (const [id, r] of Object.entries(from[k] || {})) {
+  for (const k of KINDS) for (const [id, r] of Object.entries(from[k] || {})) {
     if (!r || typeof r !== 'object' || !/^[\w-]+$/.test(id) || r.id !== id) continue;
     if (!S[k][id] || (r.u || 0) > (S[k][id].u || 0)) { S[k][id] = r; n++; }
   }
   return n;
 }
-const snapshotAll = () => ({ app: 'anita-bookings', v: 1, b: S.b, c: S.c, i: S.i, g: S.g });
+const snapshotAll = () => ({ app: 'anita-bookings', v: 2, b: S.b, c: S.c, i: S.i, g: S.g, a: S.a });
+/* A copy to carry elsewhere leaves out the profiles, because each copy of the app has its own access codes. */
+const backupAll = () => ({ ...snapshotAll(), g: Object.fromEntries(Object.entries(S.g).filter(([i]) => !i.startsWith('u-'))) });
 
 /* ---------- storage inside Claude: the artifact's own private database ---------- */
 function claudeStore() {
@@ -124,7 +176,8 @@ function claudeStore() {
   };
   const state = (t, bad) => { store.msg = t; store.bad = !!bad; syncLabel(); };
   return {
-    msg: 'Connecting…',
+    msg: 'Connecting…', raw: null,
+    async use(raw) { store.raw = raw; }, async create(raw) { store.raw = raw; }, begin() { },
     save(k, recs) {
       if (!db) { state('Not saved – data store not reached yet', 1); }
       for (const r of recs) { const d = docOf(k, r); (q[d] = q[d] || {})[k + ':' + r.id] = r; }
@@ -138,7 +191,7 @@ function claudeStore() {
       try { const r = await fetch('seed.json'); if (r.ok) merge(await r.json()); else throw 0; } catch { setTimeout(() => toast('The client list could not be read. Reload the app.', 1), 500); }   // the practice's workbook; saved changes are laid over it
       const timer = setTimeout(() => state('Data not reached yet – still trying', 1), 10000);
       db.collection('vital').onSnapshot(snap => {
-        const f = { b: {}, c: {}, i: {}, g: {} };
+        const f = { b: {}, c: {}, i: {}, g: {}, a: {} };
         snap.docs.forEach(d => Object.entries(d.data().r || {}).forEach(([p, r]) => { if (f[p[0]]) f[p[0]][p.slice(2)] = JSON.parse(JSON.stringify(r)); }));
         const n = merge(f);
         if (!snap.metadata.fromCache) { clearTimeout(timer); if (!Object.keys(q).length) state('Saved'); if (first) { first = false; return ready(); } }
@@ -156,62 +209,70 @@ async function deriveKey(code, salt) {
   return crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 400000 }, m, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
 }
 const pipe = async (u, s) => new Uint8Array(await new Response(new Blob([u]).stream().pipeThrough(s)).arrayBuffer());
-async function seal(obj, k) {
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const z = await pipe(new TextEncoder().encode(JSON.stringify(obj)), new CompressionStream('gzip'));
-  return { v: 1, salt: b64(k.salt), iv: b64(iv), data: b64(new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, k.key, z))) };
+const rnd = n => crypto.getRandomValues(new Uint8Array(n));
+async function seal(obj, key) {
+  const iv = rnd(12), z = await pipe(new TextEncoder().encode(JSON.stringify(obj)), new CompressionStream('gzip'));
+  return { iv: b64(iv), data: b64(new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, z))) };
 }
-async function unseal(box, k) {
-  const z = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(box.iv) }, k.key, unb64(box.data)));
+async function unseal(box, key) {
+  const z = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(box.iv) }, key, unb64(box.data)));
   return JSON.parse(new TextDecoder().decode(await pipe(z, new DecompressionStream('gzip'))));
 }
+/* The records have one random key. Each person's record holds that key locked under their own access code; no code is stored. */
+async function wrap(code, raw) { const s = rnd(16), i = rnd(12), k = await deriveKey(code, s); return { s: b64(s), i: b64(i), w: b64(new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: i }, k, raw))) }; }
+async function unwrap(code, o) { const k = await deriveKey(code, unb64(o.s)); return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(o.i) }, k, unb64(o.w))); }
+const setupCode = () => { const A = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', c = [...rnd(12)].map(x => A[x % 31]).join(''); return c.slice(0, 4) + '-' + c.slice(4, 8) + '-' + c.slice(8); };
+const cleanSetup = s => String(s).toUpperCase().replace(/[^A-Z0-9]/g, '');
 const idb = (mode, f) => new Promise((ok, no) => {
   const o = indexedDB.open('anita-bookings', 1); o.onupgradeneeded = () => o.result.createObjectStore('s'); o.onerror = () => no(o.error);
   o.onsuccess = () => { const t = o.result.transaction('s', mode), r = f(t.objectStore('s')); t.oncomplete = () => { ok(r.result); o.result.close(); }; t.onerror = () => no(t.error); };
 });
 function githubStore() {
-  let k, dev = {}, code = '', tSave, tSync, syncing = false, again = false, dirty = false;
+  let key = null, dev = {}, tSave, tSync, syncing = false, again = false, started = false;
   const state = (t, bad) => { store.msg = t; store.bad = !!bad; syncLabel(); };
-  const writeLocal = async () => { const bs = await seal({ ...snapshotAll(), dev }, k), bd = JSON.stringify(bs); await idb('readwrite', s => s.put(bd, 'box')); };
+  const people = () => Object.fromEntries(Object.entries(S.g).filter(([i]) => i.startsWith('u-')));
+  const boxed = async extra => ({ v: 2, users: people(), ...await seal({ ...snapshotAll(), ...extra }, key) });      // only names, roles and locked keys stay readable
+  const writeLocal = async () => { const s = JSON.stringify(await boxed({ dev })); await idb('readwrite', o => o.put(s, 'box')); };
   const api = (opt = {}) => fetch(`https://api.github.com/repos/${dev.repo}/contents/bookings.enc.json`, { cache: 'no-store', ...opt, headers: { Authorization: 'Bearer ' + dev.token, Accept: 'application/vnd.github+json', ...(opt.headers || {}) } });
+  const hm = () => new Date().toTimeString().slice(0, 5), imp = raw => crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
   const self = {
-    msg: 'Locked',
+    msg: 'Locked', raw: null, old: false,
     get dev() { return dev; },
-    hasLocal: () => idb('readonly', s => s.get('box')),
-    async unlock(c) {
-      const t = JSON.parse(await self.hasLocal()); const kk = { salt: unb64(t.salt) }; kk.key = await deriveKey(c, kk.salt);
-      const o = await unseal(t, kk); k = kk; code = c; dev = o.dev || {}; merge(o); state('Saved on this device'); self.begin();
+    async look() { const t = await idb('readonly', s => s.get('box')); if (!t) return false; const b = JSON.parse(t); self.old = b.v === 1; if (!self.old) merge({ g: b.users }); return true; },
+    async openOld(code) { const b = JSON.parse(await idb('readonly', s => s.get('box'))), o = await unseal(b, await deriveKey(code, unb64(b.salt))); dev = o.dev || {}; merge(o); self.legacy = code; },
+    async use(raw) {
+      key = await imp(raw); self.raw = raw; const o = await unseal(JSON.parse(await idb('readonly', s => s.get('box'))), key);
+      Object.keys(S.g).filter(i => i.startsWith('u-')).forEach(i => delete S.g[i]); dev = o.dev || {}; merge(o); state('Saved on this device');
     },
-    async create(c) { const kk = { salt: crypto.getRandomValues(new Uint8Array(16)) }; kk.key = await deriveKey(c, kk.salt); k = kk; code = c; await writeLocal(); state('Saved on this device'); },
-    begin() { self.sync(); setInterval(() => document.visibilityState === 'visible' && self.sync(), 60000); addEventListener('online', () => self.sync()); },
-    save() { dirty = true; state('Saving…'); clearTimeout(tSave); tSave = setTimeout(self.flush, 250); clearTimeout(tSync); tSync = setTimeout(() => self.sync(), 4000); },
-    async flush() { try { await writeLocal(); state(dev.repo ? 'Saved here, sync waiting' : 'Saved on this device'); } catch (e) { state('Not saved on this device: ' + e.message, 1); } },
+    async create(raw) { key = await imp(raw); self.raw = raw; state('Saved on this device'); },
+    begin() { if (started) return; started = true; self.sync(); setInterval(() => document.visibilityState === 'visible' && self.sync(), 30000); addEventListener('online', () => self.sync()); },
+    async takeSetup(text) { const o = JSON.parse(text); if (o.app !== 'anita-setup' || !o.box || o.box.v !== 2) throw Error('That is not a setup file from this app.'); await idb('readwrite', s => s.put(JSON.stringify(o.box), 'box')); },
+    async setupFile() { await writeLocal(); return JSON.stringify({ app: 'anita-setup', box: JSON.parse(await idb('readonly', s => s.get('box'))) }); },
+    save() { state('Saving…'); clearTimeout(tSave); tSave = setTimeout(self.flush, 250); clearTimeout(tSync); tSync = setTimeout(() => self.sync(), 2500); },
+    async flush() { if (!key) return; try { await writeLocal(); state(dev.repo ? 'Saved here, sync waiting' : 'Saved on this device'); } catch (e) { state('Not saved on this device: ' + e.message, 1); } },
     retry() { self.flush().then(() => self.sync()); },
     async connect(repo, token) {
       const r = await fetch('https://api.github.com/repos/' + repo, { headers: { Authorization: 'Bearer ' + token } });
       if (!r.ok) throw Error(r.status === 404 ? 'Repository not found with this key.' : 'GitHub refused the key (' + r.status + ').');
       const j = await r.json(); if (!j.private) throw Error('That repository is public. Client records may only go to a private repository.');
-      dev = { repo, token }; dirty = true; await writeLocal(); await self.sync(true);
+      dev = { repo, token }; await writeLocal(); try { await self.sync(true); } catch (e) { dev = {}; await writeLocal(); throw e; }
     },
     async disconnect() { dev = {}; await writeLocal(); state('Saved on this device'); },
     async sync(loud) {
-      if (!dev.repo || !k) return; if (syncing) { again = true; return; } syncing = true;
+      if (!dev.repo || !key) return; if (syncing) { again = true; return; } syncing = true;
       try {
         for (let n = 0; n < 4; n++) {
-          let g = await api(), sha;
+          const g = await api(); let sha;
           if (g.status === 200) {
             const j = await g.json(); sha = j.sha;
-            const raw = j.content ? new TextDecoder().decode(unb64(j.content)) : await (await api({ headers: { Accept: 'application/vnd.github.raw+json' } })).text();
-            const box = JSON.parse(raw); let kk = k;
-            if (box.salt !== b64(k.salt)) { kk = { salt: unb64(box.salt) }; kk.key = await deriveKey(code, kk.salt); }
-            let o; try { o = await unseal(box, kk); } catch { throw Error('The shared data uses a different access code. Log out, and use the practice’s code on every device.'); }
-            k = kk; if (merge(o)) onChange();
-            const mine = ['b', 'c', 'i', 'g'].some(c => Object.values(S[c]).some(r => !(o[c] || {})[r.id] || o[c][r.id].u < r.u));
-            await writeLocal(); if (!mine) { dirty = false; state('Synced ' + new Date().toTimeString().slice(0, 5)); break; }
+            const box = JSON.parse(j.content ? new TextDecoder().decode(unb64(j.content)) : await (await api({ headers: { Accept: 'application/vnd.github.raw+json' } })).text());
+            let o; try { o = await unseal(box, box.v === 1 ? await deriveKey(self.legacy || '', unb64(box.salt)) : key); } catch { throw Error('The shared records belong to a different setup. Open the app on this device with a setup file from Den or Beunda.'); }
+            if (merge(o)) onChange();
+            const mine = box.v === 1 || KINDS.some(c => Object.values(S[c]).some(r => !(o[c] || {})[r.id] || o[c][r.id].u < r.u));
+            await writeLocal(); if (!mine) { state('Synced ' + hm()); break; }
           } else if (g.status !== 404) throw Error(g.status === 401 ? 'GitHub access key expired or refused' : 'GitHub answered ' + g.status);
-          const body = JSON.stringify(await seal(snapshotAll(), k));
-          const p = await api({ method: 'PUT', body: JSON.stringify({ message: 'Update bookings', content: b64(new TextEncoder().encode(body)), ...(sha ? { sha } : {}) }) });
-          if (p.ok) { dirty = false; state('Synced ' + new Date().toTimeString().slice(0, 5)); break; }
+          const p = await api({ method: 'PUT', body: JSON.stringify({ message: 'Update bookings', content: b64(new TextEncoder().encode(JSON.stringify(await boxed()))), ...(sha ? { sha } : {}) }) });
+          if (p.ok) { state('Synced ' + hm()); break; }
           if (p.status !== 409 && p.status !== 422) throw Error('GitHub refused the save (' + p.status + '). The key needs Contents: read and write.');
           if (n === 3) throw Error('Sync is busy, will try again');
         }
