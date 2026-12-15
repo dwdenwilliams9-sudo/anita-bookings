@@ -36,11 +36,11 @@ async function readWorkbook(buf) {
     if (c && A3.some(Boolean) && !(c.a || []).some(Boolean)) { const n = R.c.includes(c) ? c : R.up[c.id] = { ...c }; n.a = A3; names[fold(name)] = n; }
     if (!d) return;
     if (S.b[id]) { R.skipped++; return; }
-    const rawPay = at(r, 'Total to Pay'), pay = typeof rawPay === 'number' ? rawPay : null, pd = num(at(r, 'Paid')), ca = at(r, 'Combo Amount'), tv = num(at(r, 'Total')), o = num(at(r, 'Total Outstanding'));
+    const rawPay = at(r, 'Total to Pay'), dc = num(at(r, 'SETTLEMENT DISCOUNT')), pay = typeof rawPay === 'number' ? r2(rawPay + dc) : null, pd = num(at(r, 'Paid')), ca = at(r, 'Combo Amount'), tv = num(at(r, 'Total')), o = num(at(r, 'Total Outstanding'));
     const meth = ['Card', 'EFT', 'Cash', 'Vital'].find(m => norm(at(r, m))) || (norm(at(r, 'PAID BY MEDICAL AID')) ? 'Medical Aid' : ''), t = txt(at(r, 'START TIME')), e = txt(at(r, 'END TIME'));
-    const b = { id, d, t: /^\d\d:\d\d$/.test(t) ? t : '', e: /^\d\d:\d\d$/.test(e) ? e : '', py: txt(at(r, 'PHYSIO')), cl: c.n, ct: txt(at(r, 'CLIENT TYPE')), rt: txt(at(r, 'RATE TYPE')), l: lines, co: num(ca) || null, cc: txt(at(r, 'Combo Comment')) || (typeof ca === 'string' ? norm(ca) : ''), pay, pd, m: meth, rd: xD(at(r, 'Date of Receipt')), rn: txt(at(r, 'Receipt Number')).replace(/^`$/, ''), inv: txt(at(r, 'Invoice Number')), st: key(at(r, 'STATUS')) === 'cancelled' ? 'x' : '', h: 1, xo: 0, row: n, by: txt(at(r, 'BOOKED BY')).replace(/^Workbook$/, ''), at: unwall(at(r, 'BOOKED ON')), mb: txt(at(r, 'LAST CHANGED BY')), ma: unwall(at(r, 'LAST CHANGED ON')) };
+    const b = { id, d, t: /^\d\d:\d\d$/.test(t) ? t : '', e: /^\d\d:\d\d$/.test(e) ? e : '', py: txt(at(r, 'PHYSIO')), cl: c.n, ct: txt(at(r, 'CLIENT TYPE')), rt: txt(at(r, 'RATE TYPE')), l: lines, ...(dc ? { dc } : {}), co: num(ca) || null, cc: txt(at(r, 'Combo Comment')) || (typeof ca === 'string' ? norm(ca) : ''), pay, pd, m: meth, rd: xD(at(r, 'Date of Receipt')), rn: txt(at(r, 'Receipt Number')).replace(/^`$/, ''), inv: txt(at(r, 'Invoice Number')), st: key(at(r, 'STATUS')) === 'cancelled' ? 'x' : '', h: 1, xo: 0, row: n, by: txt(at(r, 'BOOKED BY')).replace(/^Workbook$/, ''), at: unwall(at(r, 'BOOKED ON')), mb: txt(at(r, 'LAST CHANGED BY')), ma: unwall(at(r, 'LAST CHANGED ON')) };
     if (b.st === 'x' && at(r, 'VALUE BEFORE CANCELLING') != null) b.pay = num(at(r, 'VALUE BEFORE CANCELLING')); if (/fee/i.test(txt(at(r, 'RECORD TYPE')))) b.f = 1;
-    if (b.st !== 'x') { b.xo = r2(o - (num(pay) - pd)); if (Math.abs(b.xo) < .005) b.xo = 0; }
+    if (b.st !== 'x') { b.xo = r2(o - (num(pay) - dc - pd)); if (Math.abs(b.xo) < .005) b.xo = 0; }
     if (Math.abs(tv - lineSum(b)) > .005) b.tv = tv;
     R.b.push(b);
   });
@@ -49,7 +49,7 @@ async function readWorkbook(buf) {
   if (sv) {
     const v = []; sv.eachRow((r, n) => {
       const g = i => cellV(r.getCell(i)), nm = norm(g(1)); if (n === 1 || !nm || !num(g(4))) return;
-      const ap = norm(g(7)); v.push({ id: 's' + (n - 1), n: nm, f: norm(g(2)) || 'PER SESSION', cat: norm(g(3)), r: g(4), d: parseInt(g(5)) || 45, q: norm(g(6)) || Q3, ap, c: colFor(nm), rule: /holiday|saturday/i.test(ap) ? 'after' : /mon-fri/i.test(ap) ? 'normal' : 'all' });
+      const ap = norm(g(7)); v.push({ id: 's' + (n - 1), n: nm, f: norm(g(2)) || 'PER SESSION', cat: norm(g(3)), r: g(4), d: parseInt(g(5)) || 45, q: norm(g(6)) || Q3, ap, ...(/discount/i.test(txt(cellV(sv.getRow(1).getCell(8)))) ? { cd: num(g(8)) } : {}), c: colFor(nm), rule: /holiday|saturday/i.test(ap) ? 'after' : /mon-fri/i.test(ap) ? 'normal' : 'all' });
     }); if (v.length) R.g.push({ id: 'services', v });
   }
   const iv = wb.worksheets.find(w => key(w.name) === 'vital invoice');
@@ -96,7 +96,7 @@ function readSvc(s, amounts) {                                // back to service
 function vatRows() {
   const m = {}; live('i').forEach(v => {
     if (v.st === 'x') return; const T = invTotals(v), bs = invBooks(v); let left = T.vat;
-    bs.forEach((b, i) => { const a = i === bs.length - 1 ? r2(left) : v.vt === 'S' ? r2(num(b.pay) * v.vr / (100 + v.vr)) : 0; left -= a; m[b.id] = { vat: a, ex: r2(num(b.pay) - a) }; });
+    bs.forEach((b, i) => { const p = onInv(v, b), a = i === bs.length - 1 ? r2(left) : v.vt === 'S' ? r2(p * v.vr / (100 + v.vr)) : 0; left -= a; m[b.id] = { vat: a, ex: r2(p - a) }; });
   }); return m;
 }
 const colL = n => { let s = ''; while (n > 0) { s = String.fromCharCode(65 + (n - 1) % 26) + s; n = Math.floor((n - 1) / 26); } return s; };
@@ -115,15 +115,15 @@ async function exportWorkbook(list, label, whole) {
     ['DATE OF SESSION', 12, D, x => utc(x.b.d)], ['GROUP CLIENT NUMBER', 12, 0, x => x.c.gn], ['GROUP CLIENT DESCRIPTION', 18, 0, x => x.c.g], ['CLIENT NUMBER', 12, 0, x => x.c.no], ['CLIENT TYPE', 11, 0, x => x.b.ct], ['RATE TYPE', 16, 0, x => x.b.rt], ['CLIENT DESCRIPTION', 24, 0, x => x.b.cl], ['CLIENT VAT NUMBER', 14, 0, x => x.c.vn], ['EMAIL', 22, 0, x => x.c.em], ['PHONE', 14, 0, x => x.c.ph],
     ...COLS.map(([k, h]) => [h, Math.max(10, Math.min(16, h.length)), R0, x => x.b.l.filter(l => l.c === k).reduce((t, l) => t + l.q * l.r, 0) || null]),
     ['Total', 11, R0, x => x.b.tv != null ? x.b.tv : { formula: `SUM(K${x.n}:U${x.n})`, result: lineSum(x.b) }], ['Combo Amount', 10, R0, x => x.b.co], ['Combo Comment', 14, 0, x => x.b.cc],
-    ['Total to Pay', 11, R0, ({ b, n }) => b.pay == null ? null : can(b) ? 0 : b.h ? b.pay : { formula: (b.co ? 'W' : 'V') + n, result: b.pay }], ['Invoice Number', 15, 0, x => invNo(x.b)], ['Paid', 11, R0, x => x.b.pd || null], ['Total Outstanding', 12, R0, ({ b, n }) => can(b) ? 0 : { formula: `Y${n}-AA${n}`, result: out(b) }],
+    ['Total to Pay', 11, R0, ({ b, n, L }) => b.pay == null ? null : can(b) ? 0 : b.h ? (b.dc ? { formula: `${num(b.pay)}-${L['SETTLEMENT DISCOUNT']}${n}`, result: net(b) } : b.pay) : { formula: (b.co ? 'W' : 'V') + n + (b.dc ? `-${L['SETTLEMENT DISCOUNT']}${n}` : ''), result: net(b) }], ['Invoice Number', 15, 0, x => invNo(x.b)], ['Paid', 11, R0, x => x.b.pd || null], ['Total Outstanding', 12, R0, ({ b, n }) => can(b) ? 0 : { formula: `Y${n}-AA${n}`, result: out(b) }],
     ...['Card', 'EFT', 'Cash', 'Vital'].map(m => [m, 6, 0, yes(m)]), ['Date of Receipt', 12, D, x => utc(x.b.rd)], ['Receipt Number', 16, 0, x => x.b.rn]];
   const more = [
     ['FFC6E9B8', ['RECORD TYPE', 14, 0, x => x.b.f ? 'Transfer fee' : 'Session'], ['STATUS', 11, 0, x => can(x.b) ? 'Cancelled' : 'Booked'], ['START TIME', 8, 0, x => x.b.t], ['END TIME', 8, 0, x => x.b.e], ['MINUTES', 9, 0, x => x.b.t && x.b.e ? t2m(x.b.e) - t2m(x.b.t) : null], ['PHYSIO', 12, 0, x => x.b.py], ['HOURS', 12, 0, x => x.b.t ? dayKind(x.b.d, x.b.t) === 'after' ? 'After hours' : 'Normal' : null], ['PUBLIC HOLIDAY', 16, 0, x => holiday(x.b.d)],
       ['SERVICES, SESSIONS AND RATES', 46, 0, x => svcText(x.b)], ['SESSIONS QTY', 10, 0, x => x.b.l.reduce((t, l) => t + l.q, 0) || null], ['VALUE BEFORE CANCELLING', 13, R0, x => can(x.b) ? x.b.pay : null]],
-    ['FFFFE699', ['PAYMENT STATUS', 12, 0, x => STN[status(x.b)]], ['PAID BY', 12, 0, x => x.b.m], ['PAID BY MEDICAL AID', 12, 0, yes('Medical Aid')]],
+    ['FFFFE699', ['PAYMENT STATUS', 12, 0, x => STN[status(x.b)]], ['PAID BY', 12, 0, x => x.b.m], ['SETTLEMENT DISCOUNT', 13, R0, x => x.b.dc || null], ['PAID BY MEDICAL AID', 12, 0, yes('Medical Aid')]],
     ['FFF7C7AC', ['MEDICAL AID', 20, 0, x => x.c.ma], ['MEDICAL AID PLAN', 18, 0, x => x.c.mp], ['MEDICAL AID NUMBER', 18, 0, x => x.c.mn], ['CLIENT RATE TYPE', 18, 0, x => x.c.rt], ['CLIENT ADDRESS 1', 24, 0, x => A(x.c, 0)], ['CLIENT ADDRESS 2', 24, 0, x => A(x.c, 1)], ['CLIENT ADDRESS 3', 24, 0, x => A(x.c, 2)], ['CLIENT USUAL VAT', 14, 0, x => x.c.n ? x.c.vt === 'Z' ? 'Zero rated' : 'Standard rate' : null]],
-    ['FFD9C9F2', ['INVOICE DATE', 12, D, x => x.v && utc(x.v.d)], ['INVOICED TO', 26, 0, x => x.v && x.v.il.filter(Boolean).join(', ')], ['DELIVERED TO', 26, 0, x => x.v && x.v.dl.filter(Boolean).join(', ')], ['INVOICE VAT NUMBER', 14, 0, x => x.v && x.v.vn], ['VAT APPLIED', 20, 0, x => x.v && vatLabel(x.v)], ['VAT RATE %', 8, 0, x => x.v && (x.v.vt === 'S' ? x.v.vr : 0)], ['AMOUNT EXCL VAT', 12, R0, x => x.v && (VT[x.b.id] || {}).ex], ['VAT AMOUNT', 12, R0, x => x.v && (VT[x.b.id] || {}).vat], ['AMOUNT INCL VAT', 12, R0, x => x.v && num(x.b.pay)], ['CURRENCY', 10, 0, x => x.v && x.v.cur], ['CANCELLED INVOICES', 44, 0, x => (off[x.b.id] || []).join('; ')]],
-    ['FFD9D9D9', ['BOOKED BY', 13, 0, x => x.b.by || (x.b.h ? 'Workbook' : null)], ['BOOKED ON', 17, DT, x => wall(x.b.at)], ['LAST CHANGED BY', 13, 0, x => x.b.mb], ['LAST CHANGED ON', 17, DT, x => wall(x.b.ma)], ['CHANGE HISTORY', 70, 0, x => (hist[x.b.id] || []).join('\n').slice(0, 32000)], ['BOOKING ID', 20, 0, x => x.b.id],
+    ['FFD9C9F2', ['INVOICE DATE', 12, D, x => x.v && utc(x.v.d)], ['INVOICED TO', 26, 0, x => x.v && x.v.il.filter(Boolean).join(', ')], ['DELIVERED TO', 26, 0, x => x.v && x.v.dl.filter(Boolean).join(', ')], ['INVOICE VAT NUMBER', 14, 0, x => x.v && x.v.vn], ['VAT APPLIED', 20, 0, x => x.v && vatLabel(x.v)], ['VAT RATE %', 8, 0, x => x.v && (x.v.vt === 'S' ? x.v.vr : 0)], ['AMOUNT EXCL VAT', 12, R0, x => x.v && (VT[x.b.id] || {}).ex], ['VAT AMOUNT', 12, R0, x => x.v && (VT[x.b.id] || {}).vat], ['AMOUNT INCL VAT', 12, R0, x => x.v && onInv(x.v, x.b)], ['CURRENCY', 10, 0, x => x.v && x.v.cur], ['CANCELLED INVOICES', 44, 0, x => (off[x.b.id] || []).join('; ')]],
+    ['FFD9D9D9', ['BOOKED BY', 13, 0, x => x.b.by || (x.b.h ? 'Workbook' : null)], ['BOOKED ON', 17, DT, x => wall(x.b.at)], ['LAST CHANGED BY', 13, 0, x => x.b.mb], ['LAST CHANGED ON', 17, DT, x => wall(x.b.ma)], ['CHANGE HISTORY', 70, 0, x => (hist[x.b.id] || []).join('\n').slice(0, 32000)], ['BOOKING ID', 20, 0, x => x.b.id], ['BLOCKED TIME', 50, 0, () => null],
       ['STATEMENT KEY', 30, 0, ({ b, n, L }) => ({ formula: `IF(${L.STATUS}${n}="Cancelled","",G${n}&"|"&Z${n}&"|"&AH${n}&"|"&${L['PAID BY']}${n})`, result: can(b) ? '' : skey(b) })]]];
   const skey = b => [b.cl, invNo(b), b.rn, b.m].join('|'), K = [...base.map(c => ['FF83CAEB', c]), ...more.flatMap(([f, ...cs]) => cs.map(c => [f, c]))], L = {}; K.forEach(([, c], i) => L[c[0]] = colL(i + 1));
   ws.columns = K.map(([, c]) => ({ width: c[1] }));
@@ -133,7 +133,9 @@ async function exportWorkbook(list, label, whole) {
   const seen = new Set(list.map(b => key(b.cl))), idle = whole ? clients().filter(c => !seen.has(key(c.n))) : [];     // clients who have no session yet still belong in DATA
   const own = new Set(['GROUP CLIENT NUMBER', 'GROUP CLIENT DESCRIPTION', 'CLIENT NUMBER', 'CLIENT VAT NUMBER', 'EMAIL', 'PHONE', 'MEDICAL AID', 'MEDICAL AID PLAN', 'MEDICAL AID NUMBER', 'CLIENT RATE TYPE', 'CLIENT ADDRESS 1', 'CLIENT ADDRESS 2', 'CLIENT ADDRESS 3', 'CLIENT USUAL VAT']);
   idle.forEach(c => ws.addRow(K.map(([, k]) => k[0] === 'CLIENT DESCRIPTION' ? c.n : k[0] === 'CLIENT TYPE' ? c.ct || null : k[0] === 'RECORD TYPE' ? 'Client, no session yet' : own.has(k[0]) ? k[3]({ c }) || null : null)).font = { name: 'Aptos Narrow', size: 11 });
-  const N = list.length + idle.length + 1, Z = N + 3000, last = colL(K.length);
+  const blk = whole ? blocks().sort((a, b) => a.v.d < b.v.d ? -1 : 1) : [], BK = { 'DATE OF SESSION': r => utc(r.v.d), 'RECORD TYPE': () => 'Blocked time', STATUS: () => 'Blocked', 'START TIME': r => r.v.ad ? null : r.v.t, 'END TIME': r => r.v.ad ? null : r.v.e, PHYSIO: r => r.v.py || 'All physios', 'BLOCKED TIME': r => blkText(r.v), 'BOOKED BY': r => r.v.by, 'BOOKED ON': r => wall(r.v.at) };
+  blk.forEach(r => ws.addRow(K.map(([, k]) => BK[k[0]] ? BK[k[0]](r) || null : null)).font = { name: 'Aptos Narrow', size: 11 });
+  const N = list.length + idle.length + blk.length + 1, Z = N + 3000, last = colL(K.length);
   K.forEach(([, c], i) => { if (c[2]) ws.getColumn(i + 1).numFmt = c[2]; }); ws.autoFilter = `A1:${last}${N}`; bigSheet(ws, `A1:${last}${N}`); ws.pageSetup.fitToWidth = 6;
   const R = h => `'DATA (Corrected)'!$${L[h]}$2:$${L[h]}$${Z}`, sumBy = (h, by, cell, r) => ({ formula: `SUMIFS(${R(h)},${R(by)},${cell})`, result: r }), look = (h, by, cell, r) => ({ formula: `IFERROR(IF(INDEX(${R(h)},MATCH(${cell},${R(by)},0))="","",INDEX(${R(h)},MATCH(${cell},${R(by)},0))),"")`, result: r || '' });
   const T2P = 'Total to Pay', OUT = 'Total Outstanding', PD = 'Paid';
@@ -142,7 +144,7 @@ async function exportWorkbook(list, label, whole) {
   const sheet = (n, heads, widths) => { const w = wb.addWorksheet(n, { views: [{ state: 'frozen', ySplit: 1, zoomScale: 80 }] }); w.columns = widths.map(width => ({ width })); w.addRow(heads); return w; };
 
   const st = sheet('Statement', ['CLIENT DESCRIPTION', 'Invoice Number', 'Receipt Number', ...METHODS, 'Date of Receipt', 'Sum of Total to Pay', 'Sum of Paid', 'Sum of Total Outstanding', 'Paid by'], [26, 15, 18, 8, 8, 8, 9, 8, 14, 15, 15, 17, 13]);
-  const G = {}; list.filter(b => b.st !== 'x').forEach(b => { const g = G[skey(b)] = G[skey(b)] || { b, p: 0, d: 0, o: 0 }; g.p += num(b.pay); g.d += num(b.pd); g.o += out(b); });
+  const G = {}; list.filter(b => b.st !== 'x').forEach(b => { const g = G[skey(b)] = G[skey(b)] || { b, p: 0, d: 0, o: 0 }; g.p += due(b); g.d += num(b.pd); g.o += out(b); });
   const gs = Object.values(G).sort((a, b) => a.b.cl.localeCompare(b.b.cl) || invNo(a.b).localeCompare(invNo(b.b)));
   gs.forEach(({ b, p, d, o }, i) => { const n = i + 2, k = `$A${n}&"|"&$B${n}&"|"&$C${n}&"|"&$M${n}`; st.addRow([b.cl, invNo(b) || null, b.rn || null, ...METHODS.map(m => ({ formula: `IF($M${n}="${m}","Yes","")`, result: b.m === m ? 'Yes' : '' })), look('Date of Receipt', 'STATEMENT KEY', k, utc(b.rd)), sumBy(T2P, 'STATEMENT KEY', k, r2(p)), sumBy(PD, 'STATEMENT KEY', k, r2(d)), sumBy(OUT, 'STATEMENT KEY', k, r2(o)), b.m || null]); });
   const e = gs.length + 1, sum = (c, f) => ({ formula: `SUM(${c}2:${c}${e})`, result: r2(gs.reduce((t, g) => t + g[f], 0)) });
@@ -154,8 +156,8 @@ async function exportWorkbook(list, label, whole) {
   const nos = {}; live('i').forEach(v => (whole || list.some(b => v.ids.includes(b.id))) && (nos[v.no] = v)); list.forEach(b => { const n = invNo(b); if (n && !nos[n]) nos[n] = null; });
   Object.entries(nos).sort((a, b) => vNum(a[0]) - vNum(b[0]) || (a[0] < b[0] ? -1 : 1)).forEach(([no, v]) => {
     if (v && v.st === 'x') { const t = invTotals(v); return iv.addRow([no, utc(v.d), v.bt, v.vn || null, vatLabel(v), 0, 0, 0, 0, `Cancelled (was R${t.inc.toFixed(2)})`]); }
-    const n = iv.rowCount + 1, k = `$A${n}`, t = v ? invTotals(v) : null, bs = list.filter(b => invNo(b) === no), o = r2(bs.reduce((s, b) => s + out(b), 0)), p = r2(bs.reduce((s, b) => s + due(b), 0)), I = 'Invoice Number';
-    iv.addRow([no, look('INVOICE DATE', I, k, v && utc(v.d)), v ? look('INVOICED TO', I, k, v.il.filter(Boolean).join(', ')) : look('CLIENT DESCRIPTION', I, k, bs[0].cl), look('INVOICE VAT NUMBER', I, k, v && v.vn), v ? look('VAT APPLIED', I, k, vatLabel(v)) : 'Original workbook', ...(v ? [sumBy('AMOUNT EXCL VAT', I, k, t.ex), sumBy('VAT AMOUNT', I, k, t.vat)] : [null, null]), sumBy(T2P, I, k, p), sumBy(OUT, I, k, o), { formula: `IF(ABS(I${n})<0.005,"Paid",IF(I${n}<0,"Overpaid","Not paid"))`, result: Math.abs(o) < .005 ? 'Paid' : o < 0 ? 'Overpaid' : 'Not paid' }]);
+    const n = iv.rowCount + 1, k = `$A${n}`, t = v ? invTotals(v) : null, bs = list.filter(b => invNo(b) === no), o = r2(bs.reduce((s, b) => s + out(b), 0)), p = r2(bs.reduce((s, b) => s + (v ? onInv(v, b) : due(b)), 0)), I = 'Invoice Number';
+    iv.addRow([no, look('INVOICE DATE', I, k, v && utc(v.d)), v ? look('INVOICED TO', I, k, v.il.filter(Boolean).join(', ')) : look('CLIENT DESCRIPTION', I, k, bs[0].cl), look('INVOICE VAT NUMBER', I, k, v && v.vn), v ? look('VAT APPLIED', I, k, vatLabel(v)) : 'Original workbook', ...(v ? [sumBy('AMOUNT EXCL VAT', I, k, t.ex), sumBy('VAT AMOUNT', I, k, t.vat)] : [null, null]), sumBy(v ? 'AMOUNT INCL VAT' : T2P, I, k, p), sumBy(OUT, I, k, o), { formula: `IF(ABS(I${n})<0.005,"Paid",IF(I${n}<0,"Overpaid","Not paid"))`, result: Math.abs(o) < .005 ? 'Paid' : o < 0 ? 'Overpaid' : 'Not paid' }]);
   });
   iv.getColumn(2).numFmt = D; [6, 7, 8, 9].forEach(k => iv.getColumn(k).numFmt = R0); await extract(iv, `A1:J${iv.rowCount}`);
 
@@ -167,8 +169,8 @@ async function exportWorkbook(list, label, whole) {
 
   const ps = sheet('List Of Physio', ['Physio', 'Sessions', T2P], [20, 12, 16]); [...new Set([...physios(), ...list.map(b => b.py).filter(Boolean)])].forEach((p, i) => { const k = `$A${i + 2}`, l = list.filter(b => b.py === p && !can(b)); ps.addRow([p, { formula: `COUNTIFS(${R('PHYSIO')},${k},${R('STATUS')},"Booked")`, result: l.length }, sumBy(T2P, 'PHYSIO', k, r2(l.reduce((t, b) => t + due(b), 0)))]); });
   ps.getColumn(3).numFmt = R0; await extract(ps, `A1:C${ps.rowCount}`);
-  const ss = sheet('List of Services', ['Type of Service', 'Frequency', 'Category', 'Rate Incl VAT Per Session', 'Duration', 'Session QTY', 'Apply to'], [44, 22, 24, 14, 10, 24, 60]);
-  services().forEach(s => ss.addRow([s.n, s.f, s.cat || null, s.r, s.d + 'min', s.q, s.ap])); ss.getColumn(4).numFmt = R0; await extract(ss, `A1:G${ss.rowCount}`); ss.headerFooter.oddHeader = '&L&8Price list from the app. Change it in the app under Rates and setup.';
+  const ss = sheet('List of Services', ['Type of Service', 'Frequency', 'Category', 'Rate Incl VAT Per Session', 'Duration', 'Session QTY', 'Apply to', 'Cash Settlement Discount Per Session'], [44, 22, 24, 14, 10, 24, 60, 18]);
+  services().forEach(s => ss.addRow([s.n, s.f, s.cat || null, s.r, s.d + 'min', s.q, s.ap, s.cd])); ss.getColumn(4).numFmt = ss.getColumn(8).numFmt = R0; await extract(ss, `A1:H${ss.rowCount}`); ss.headerFooter.oddHeader = '&L&8Price list from the app. Change it in the app under Rates and setup.';
   const au = sheet('Audit Trail', ['DATE AND TIME', 'USER', 'ACTION', 'CLIENT', 'SESSION DATE', 'START', 'PHYSIO', 'DETAILS', 'BOOKING ID'], [17, 13, 24, 26, 13, 9, 13, 70, 20]), ids = whole ? null : new Set(list.map(b => b.id));
   live('a').filter(a => !ids || ids.has(a.ref)).sort((a, b) => b.ts - a.ts).forEach(a => au.addRow([wall(a.ts), a.by, a.ac, a.cl, utc(a.d), a.t, a.py, a.det, a.ref].map(v => v || null)));
   au.getColumn(1).numFmt = DT; au.getColumn(5).numFmt = D; au.getColumn(8).alignment = { wrapText: true, vertical: 'top' }; au.autoFilter = `A1:I${au.rowCount}`; await extract(au, `A1:I${au.rowCount}`); au.headerFooter.oddHeader = '&L&8Log written by the app. Do not capture information here.';
@@ -182,6 +184,7 @@ const vatLabel = v => v.vt === 'S' ? `STANDARD RATE ${v.vr}%` : 'ZERO RATED 0%';
 const invLine = (v, l) => { const inc = r2(l.q * l.r), vat = v.vt === 'S' ? r2(inc * v.vr / (100 + v.vr)) : 0; return { ...l, inc, vat, ex: r2(inc - vat) }; };
 const invLines = v => v.ln.map(l => invLine(v, l));
 const invTotals = v => invLines(v).reduce((t, l) => ({ inc: r2(t.inc + l.inc), vat: r2(t.vat + l.vat), ex: r2(t.ex + l.ex) }), { inc: 0, vat: 0, ex: 0 });
+const onInv = (v, b) => r2(num(b.pay) - num((v.dcs || {})[b.id]));                // what the invoice charged for this booking; a discount given later is not on it
 const invBooks = v => bookings().filter(b => v.ids.includes(b.id));
 const invOut = v => v.st === 'x' ? 0 : r2(invBooks(v).reduce((t, b) => t + out(b), 0));
 const letter = () => cfg('letter', { left: ['Anita van der Lingen Physiotherapy', '', ''], right: ['', '', '', '', ''], bank: ['', '', '', ''], foot: ['', '', ''] });
@@ -190,6 +193,7 @@ function linesFrom(bs) {                                  // one line per patien
   [...bs].sort((a, b) => a.cl.localeCompare(b.cl) || (a.d < b.d ? -1 : 1)).forEach(b => {
     if (Math.abs(lineSum(b) - num(b.pay)) < .005) b.l.forEach(l => l.r && add(b.cl, l.n || COL[l.c][2], l.q, l.r));
     else add(b.cl, (b.co ? 'Combo: ' : 'Agreed price: ') + ([...new Set(b.l.map(l => COL[l.c][2].replace(' (oxygen)', '')))].join(', ') || 'services'), 1, num(b.pay));
+    if (b.dc) add(b.cl, 'Settlement discount, paid in cash', 1, -b.dc);
   });
   return [...m.values()];
 }
@@ -294,14 +298,15 @@ function statement(name, from, to, open) {
   const sum = f => r2(rows.reduce((t, b) => t + f(b), 0)), age = [0, 0, 0, 0], end = toD(to || today());
   let cr = 0; all.forEach(b => { const dd = Math.round((end - toD(b.d)) / 864e5), o = out(b); if (o < 0) cr -= o; else age[dd <= 30 ? 0 : dd <= 60 ? 1 : dd <= 90 ? 2 : 3] += o; });
   for (let i = 3; i >= 0; i--) { const x = Math.min(cr, age[i]); age[i] -= x; cr -= x; } age[0] -= cr;      // overpayments settle the oldest sessions first
-  return { name, from, to: to || today(), rows, bf, pay: sum(b => num(b.pay)), pd: sum(b => num(b.pd)), out: sum(out), bal: r2(bf + sum(out)), age: age.map(r2), multi: mem.size > 1, c: clientBy(name) || {}, open };
+  return { name, from, to: to || today(), rows, bf, pay: sum(due), pd: sum(b => num(b.pd)), out: sum(out), bal: r2(bf + sum(out)), age: age.map(r2), multi: mem.size > 1, c: clientBy(name) || {}, open };
 }
 const desc = b => b.f ? 'International transfer fee' : b.l.map(l => (l.n || COL[l.c][2].replace('Physiotherapy services', 'Physio').replace(' (oxygen)', '')) + (l.q > 1 ? ' x' + l.q : '')).join(', ') + (b.co ? ' (combo)' : '') || b.cc || 'Session';
 /* What makes up one transaction: services, any price adjustment, the payment and what is left. */
 function detail(b) {
   const L = b.l.map(l => ({ t: l.n || COL[l.c][2], q: l.q, r: l.r, a: r2(l.q * l.r) })), dif = r2(num(b.pay) - lineSum(b));
   if (Math.abs(dif) > .005) L.push({ t: !b.l.length ? 'Session, amount as captured' : b.co ? 'Combo price adjustment' : b.pay == null ? 'Not charged in the workbook' : 'Agreed price adjustment', a: dif });
-  return { L, pay: num(b.pay), pd: num(b.pd), how: [b.m, b.rd && dmy(b.rd), b.rn && 'receipt ' + b.rn].filter(Boolean).join(', '), out: out(b), head: [b.t && b.t + (b.e ? '–' + b.e : ''), b.py && 'Physio: ' + b.py, b.by && 'Booked by: ' + b.by, invNo(b) && 'Invoice: ' + invNo(b)].filter(Boolean).join('  |  ') };
+  if (b.dc) L.push({ t: 'Settlement discount' + (b.m === 'Cash' ? ', paid in cash' : ''), a: -b.dc });
+  return { L, pay: net(b), pd: num(b.pd), how: [b.m, b.rd && dmy(b.rd), b.rn && 'receipt ' + b.rn].filter(Boolean).join(', '), out: out(b), head: [b.t && b.t + (b.e ? '–' + b.e : ''), b.py && 'Physio: ' + b.py, b.by && 'Booked by: ' + b.by, invNo(b) && 'Invoice: ' + invNo(b)].filter(Boolean).join('  |  ') };
 }
 /* Save the PDF, or send it to the printer in the installed app. */
 async function outPDF(name, p, print) {
@@ -334,7 +339,7 @@ async function statementPDF(s, print) {
   const head = () => { F(PE, 15, y, 180, 6); ['DATE', 'PATIENT', 'SERVICE', 'PHYSIO', 'INVOICE', 'RECEIPT'].forEach((h, i) => (s.multi || i !== 1) && T(h, C[i] + 1, y + 4, { b: 1, s: 8, c: WH })); ['TO PAY', 'PAID', 'BALANCE'].forEach((h, i) => R(h, 6 + i, y + 4, { b: 1, c: WH })); y += 6; }; head();
   const row = (c, o = {}) => { if (y > 272) { p.addPage(); y = 15; head(); } c.forEach((x, i) => i < 6 ? (s.multi || i !== 1) && T(x, C[i] + 1, y + 3.7, { s: 8, w: C[i + 1] - C[i] - 2, ...o }) : R(x, i, y + 3.7, o)); p.setDrawColor(200); p.setLineWidth(.1); p.line(15, y + 5, 195, y + 5); y += 5; };
   if (s.bf) row([dmy(s.from), '', 'Balance brought forward', '', '', '', '', '', money(s.bf)], { b: 1 });
-  s.rows.forEach(b => { row([dmy(b.d), b.cl, desc(b), b.py, invNo(b), [b.m, b.rn, b.rd && dmy(b.rd)].filter(Boolean).join(' '), money(num(b.pay)), money(num(b.pd)), money(out(b))], V.sdt ? { c: [29, 78, 160] } : {}); spots.push([b.id, p.getNumberOfPages(), y - 5]); });
+  s.rows.forEach(b => { row([dmy(b.d), b.cl, desc(b), b.py, invNo(b), [b.m, b.rn, b.rd && dmy(b.rd)].filter(Boolean).join(' '), money(due(b)), money(num(b.pd)), money(out(b))], V.sdt ? { c: [29, 78, 160] } : {}); spots.push([b.id, p.getNumberOfPages(), y - 5]); });
   if (y > 245) { p.addPage(); y = 15; } F(OR, 15, y, 180, 6.5); T('TOTAL DUE', 16, y + 4.6, { b: 1, s: 11, c: WH }); R(money(s.pay), 6, y + 4.5, { b: 1, c: WH, s: 9 }); R(money(s.pd), 7, y + 4.5, { b: 1, c: WH, s: 9 }); R(money(s.bal), 8, y + 4.5, { b: 1, c: WH, s: 9 }); y += 12;
   AG.forEach((h, i) => { F([226, 236, 241], 15 + i * 27, y, 26.5, 5); T(h, 28 + i * 27, y + 3.6, { b: 1, s: 8, a: 'center' }); B(15 + i * 27, y + 5, 26.5, 5.5); T(money(s.age[i]), 28 + i * 27, y + 8.8, { a: 'center' }); });
   T('BANKING DETAILS:', 194, y + 3, { b: 1, s: 10, a: 'right' }); L.bank.forEach((x, i) => T(x, 194, y + 7.5 + i * 4.3, { s: 8.5, a: 'right' })); y += 31; T(L.foot[0].replace('invoice', 'statement'), 105, y, { s: 7.5, a: 'center' }); T(L.foot[1], 105, y + 4, { b: 1, s: 7.5, a: 'center' });
@@ -350,7 +355,7 @@ async function statementXLSX(s) {
   [['STATEMENT: ' + s.name], [(s.from ? dmy(s.from) : 'All sessions') + ' to ' + dmy(s.to)], [L.left.filter(Boolean).join(', ')], [L.right.filter(Boolean).join(' | ')], []].forEach((r, i) => ws.addRow(r).font = { bold: i < 2, size: i ? 10 : 14 });
   const h = ws.addRow(['Date', 'CLIENT DESCRIPTION', 'Service', 'Physio', 'Invoice Number', 'Receipt Number', ...METHODS, 'Date of Receipt', 'Total to Pay', 'Paid', 'Total Outstanding']); h.eachCell(c => { c.font = { bold: true, color: { argb: 'FFFFFFFF' } }; c.fill = fill(PETROL); c.alignment = { wrapText: true, vertical: 'middle' }; });
   const a = ws.rowCount + 1, U = d => d ? new Date(d + 'T00:00:00Z') : null; if (s.bf) ws.addRow([U(s.from), null, 'Balance brought forward', ...Array(11).fill(null), s.bf]);
-  s.rows.forEach(b => { const n = ws.rowCount + 1; ws.addRow([U(b.d), b.cl, desc(b), b.py || null, invNo(b) || null, b.rn || null, ...METHODS.map(m => b.m === m ? 'Yes' : null), U(b.rd), num(b.pay), num(b.pd), { formula: `M${n}-N${n}`, result: out(b) }]); });
+  s.rows.forEach(b => { const n = ws.rowCount + 1; ws.addRow([U(b.d), b.cl, desc(b), b.py || null, invNo(b) || null, b.rn || null, ...METHODS.map(m => b.m === m ? 'Yes' : null), U(b.rd), due(b), num(b.pd), { formula: `M${n}-N${n}`, result: out(b) }]); });
   const z = Math.max(a, ws.rowCount), t = ws.addRow(['Grand Total', ...Array(11).fill(null), ...[['M', s.pay], ['N', s.pd], ['O', s.bal]].map(([c, result]) => ({ formula: `SUM(${c}${a}:${c}${z})`, result }))]); for (let i = 1; i < 16; i++) { t.getCell(i).font = { bold: true, color: { argb: 'FFFFFFFF' } }; t.getCell(i).fill = fill(ORANGE); }
   ws.addRow([]); const ah = ws.addRow([null, ...AG]), av = ws.addRow([null, ...s.age]); ah.font = { bold: true }; av.eachCell(c => c.numFmt = R0); ws.addRow([]); ['BANKING DETAILS:', ...L.bank].forEach((x, i) => ws.addRow([x]).font = { bold: !i });
   for (let r = a; r <= z + 1; r++) { [1, 12].forEach(c => ws.getCell(r, c).numFmt = 'dd/mm/yyyy'); [13, 14, 15].forEach(c => ws.getCell(r, c).numFmt = R0); }

@@ -77,7 +77,9 @@ const S = { b: {}, c: {}, i: {}, g: {}, a: {} }, KINDS = ['b', 'c', 'i', 'g', 'a
 const cfg = (k, d) => S.g[k] && !S.g[k].x ? S.g[k].v : d;
 /* Practice rule: only foreign athletes have an after-hours rate. Every other client pays the normal rate at all hours. */
 const foreign = c => /foreign/i.test(c || '');
-const services = () => cfg('services', SERVICES).map(s => s.rule === 'normal' && !foreign(s.cat) ? { ...s, rule: 'all', ap: 'All Hours' } : s), physios = () => cfg('physios', []), vatRate = () => cfg('vat', 15);
+/* Settlement discount per physio session when the account is settled in cash. Set per rate on Rates & setup; R80 for private (non medical aid) clients and foreign athletes unless changed there. */
+const cashOff = s => s.cd != null ? num(s.cd) : /foreign|private/i.test(s.cat || '') ? 80 : 0;
+const services = () => cfg('services', SERVICES).map(s => ({ ...s, cd: cashOff(s) })).map(s => s.rule === 'normal' && !foreign(s.cat) ? { ...s, rule: 'all', ap: 'All Hours' } : s), physios = () => cfg('physios', []), vatRate = () => cfg('vat', 15);
 const live = k => Object.values(S[k]).filter(r => !r.x);
 const bookings = () => live('b');
 const clients = () => live('c').sort((a, b) => a.n.localeCompare(b.n, undefined, { sensitivity: 'base' }));
@@ -85,8 +87,10 @@ const clientBy = n => { const k = key(n), f = fold(n), l = live('c'); return k ?
 /* Clients already listed whose name looks like the typed one: same first name, or a spelling slip. */
 function similar(n) { const f = fold(n), a = f.split(' ')[0]; if (f.length < 2) return []; return clients().filter(c => { const g = fold(c.n); return g !== f && (g.split(' ')[0] === a || g.startsWith(f) || (f.length > 3 && lev(f, g) <= (f.length > 6 ? 2 : 1))); }).slice(0, 12); }
 const lineSum = b => r2(b.l.reduce((t, l) => t + l.q * l.r, 0));
-const due = b => b.st === 'x' ? 0 : num(b.pay);
-const out = b => b.st === 'x' ? 0 : r2(num(b.pay) - num(b.pd));
+const net = b => r2(num(b.pay) - num(b.dc));                      // pay = the price, dc = settlement discount given
+const due = b => b.st === 'x' ? 0 : net(b);
+const out = b => b.st === 'x' ? 0 : r2(net(b) - num(b.pd));
+const cashDisc = b => b.co ? 0 : r2(b.l.reduce((t, l) => { const s = services().find(s => l.s ? s.id === l.s : s.c === l.c && s.cat && s.cat === b.rt); return t + (s ? s.cd * l.q : 0); }, 0));
 const status = b => b.st === 'x' ? 'cancelled' : out(b) < -.005 ? 'over' : out(b) < .005 ? (num(b.pay) || num(b.pd) ? 'paid' : 'nil') : num(b.pd) > 0 ? 'part' : 'unpaid';
 const STN = { cancelled: 'Cancelled', over: 'Overpaid', paid: 'Paid', nil: 'No charge', part: 'Part paid', unpaid: 'Not paid' };
 const docOf = (k, r) => k === 'b' ? 'b-' + r.id.slice(0, 6) : k === 'i' ? 'i-' + r.id.slice(0, 6) : k === 'c' ? 'c-' + (parseInt(r.id.slice(-2), 36) % 8) : k === 'a' ? 'a-' + r.id.slice(0, 7) : 'g';
@@ -108,7 +112,7 @@ function putUser(id, ch, act) { const { id: _, ...v } = { ...(userBy(id) || {}),
 
 /* ---------- audit trail: who did what, written with every change and never edited ---------- */
 const sTime = ms => { const d = new Date(ms); return dmy(iso(d)) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()); };
-const FLD = { cl: ['Client'], d: ['Date', dmy], t: ['Start'], e: ['End'], py: ['Physio'], ct: ['Client type'], rt: ['Rate type'], co: ['Combo price', v => v ? money(v) : ''], cc: ['Combo comment'], pay: ['To pay', money], pd: ['Paid', money], m: ['Method'], rd: ['Receipt date', dmy], rn: ['Receipt number'], inv: ['Invoice'] };
+const FLD = { cl: ['Client'], d: ['Date', dmy], t: ['Start'], e: ['End'], py: ['Physio'], ct: ['Client type'], rt: ['Rate type'], co: ['Combo price', v => v ? money(v) : ''], cc: ['Combo comment'], pay: ['To pay', money], dc: ['Settlement discount', money], pd: ['Paid', money], m: ['Method'], rd: ['Receipt date', dmy], rn: ['Receipt number'], inv: ['Invoice'] };
 function auditOf(k, o, r, act) {
   if (k === 'a') return [];
   const A = (ac, det, x = {}) => [{ ac, det, ...x }];
@@ -124,6 +128,7 @@ function auditOf(k, o, r, act) {
   }
   if (k === 'c') return A(r.x ? 'Client deleted' : o ? 'Client changed' : 'Client added', o && !r.x ? Object.entries({ n: 'name', no: 'client number', ph: 'phone', em: 'email', vn: 'VAT number', ct: 'client type', rt: 'rate type', g: 'group', gn: 'group number', vt: 'VAT treatment', ma: 'medical aid', mp: 'medical aid plan', mn: 'medical aid number', a: 'address' }).filter(([f]) => String(o[f] || '').replace(/,/g, '') !== String(r[f] || '').replace(/,/g, '')).map(([f, n]) => f === 'n' ? `name ${o.n} to ${r.n}` : n).join(', ') : '', { cl: r.n });
   if (k === 'i') return A(r.st === 'x' ? 'Invoice cancelled' : 'Invoice issued', `${r.no}, ${money(invTotals(r).inc)} incl. VAT, ${vatLabel(r)}`, { cl: r.bt, d: r.d });
+  if (r.id.startsWith('k-')) return A(r.x ? 'Blocked time removed' : o ? 'Blocked time changed' : 'Time blocked', blkText(r.v), { d: r.v.d, t: r.v.ad ? '' : r.v.t, py: r.v.py || 'All physios' });
   return A(act || { services: 'Rates changed', physios: 'Physio list changed', vat: 'VAT rate changed', hols: 'Extra holidays changed', invFrom: 'Invoice numbering changed', letter: 'Letterhead changed' }[r.id] || 'Setup changed', act && r.v ? r.v.n || '' : '');
 }
 function audit(list) { const ts = Date.now(), p = iso(new Date()).replace(/-/g, ''), l = [].concat(list).map(x => ({ id: p + '-' + uid(), ts, u: ts, by: U ? U.n : '', cl: '', d: '', t: '', py: '', det: '', ref: '', ...x })); l.forEach(r => S.a[r.id] = r); store.save('a', l); }
@@ -143,7 +148,14 @@ const holdAll = () => { const c = {}; KINDS.forEach(k => c[k] = { ...S[k] }); re
 
 /* ---------- one physio, one client at a time ---------- */
 const endOf = b => b.e ? t2m(b.e) : t2m(b.t) + 45;
-const clashOf = (b, also = []) => !b.t || !b.py || b.st === 'x' ? [] : [...bookings().filter(o => !also.some(a => a.id === o.id)), ...also].filter(o => o.id !== b.id && o.st !== 'x' && o.d === b.d && o.py === b.py && o.t && t2m(o.t) < endOf(b) && endOf(o) > t2m(b.t));
+/* Time an administrator has blocked: v = { py ('' = all physios), d, d2, rp (how it repeats), ad (all day), t, e, n (reason) }. */
+const RPT = { all: 'every day', wd: 'Monday to Friday', wk: 'same weekday every week' };
+const blocks = () => Object.values(S.g).filter(r => r.id.startsWith('k-') && !r.x);
+const blockOn = (v, d) => d >= v.d && d <= (v.d2 || v.d) && (v.rp === 'wd' ? toD(d).getDay() % 6 !== 0 : v.rp === 'wk' ? toD(d).getDay() === toD(v.d).getDay() : true);
+const blkText = v => `${v.py || 'All physios'}, ${dmy(v.d)}${v.d2 && v.d2 !== v.d ? ' to ' + dmy(v.d2) + ', ' + RPT[v.rp || 'all'] : ''}, ${v.ad ? 'all day' : v.t + ' to ' + v.e}${v.n ? ': ' + v.n : ''}`;
+/* A blocked period looks like a booking to the double-booking check, so every way of booking respects it. */
+const blockedFor = b => !b.py || b.st === 'x' ? [] : blocks().filter(({ v }) => (!v.py || v.py === b.py) && blockOn(v, b.d) && (v.ad || b.t && t2m(v.t) < endOf(b) && t2m(v.e) > t2m(b.t))).map(r => ({ id: r.id, blk: r.v, d: b.d, py: b.py, t: r.v.ad ? '00:00' : r.v.t, e: r.v.ad ? '24:00' : r.v.e, cl: 'Blocked' + (r.v.n ? ': ' + r.v.n : '') }));
+const clashOf = (b, also = []) => !b.t || !b.py || b.st === 'x' ? blockedFor(b) : [...blockedFor(b), ...bookings().filter(o => !also.some(a => a.id === o.id)), ...also].filter(o => o.id !== b.id && o.st !== 'x' && o.d === b.d && o.py === b.py && o.t && t2m(o.t) < endOf(b) && endOf(o) > t2m(b.t));
 
 function put(k, recs, at, act) {                              // save one or more records everywhere; at = 1 for workbook rows, so any later edit wins
   recs = [].concat(recs); const u = at || Date.now();
