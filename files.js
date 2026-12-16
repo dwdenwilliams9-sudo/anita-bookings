@@ -188,6 +188,8 @@ const onInv = (v, b) => r2(num(b.pay) - num((v.dcs || {})[b.id]));              
 const invBooks = v => bookings().filter(b => v.ids.includes(b.id));
 const invOut = v => v.st === 'x' ? 0 : r2(invBooks(v).reduce((t, b) => t + out(b), 0));
 const letter = (ty = 'V') => ty === 'A' ? cfg('letterA', letter('V')) : cfg('letter', { left: ['Anita van der Lingen Physiotherapy', '', ''], right: ['', '', '', '', ''], bank: ['', '', '', ''], foot: ['', '', ''] });
+/* Two accounts only when the account numbers differ, not the wording around them. */
+const acctOf = ty => { const t = letter(ty).bank; return (/\d{8,}/.exec(t.join('|')) || [t.join('|')])[0]; };
 const DISC = 'Settlement discount, paid in cash';
 /* The discount on an issued invoice follows the payments on its sessions: added when they are settled in cash, taken off if that payment is undone. Number, date and services stay as issued. */
 function followDisc(ids) {
@@ -319,7 +321,7 @@ function statement(name, from, to, open, ty = '') {
   const bf = r2(all.filter(b => from && b.d < from).reduce((t, b) => t + out(b), 0));
   let rows = all.filter(b => !from || b.d >= from); if (open) rows = rows.filter(b => Math.abs(out(b)) > .005);
   const sum = f => r2(rows.reduce((t, b) => t + f(b), 0));
-  const two = !ty && letter('A').bank.join('|') !== letter('V').bank.join('|'), byT = two ? ['A', 'V'].map(t => [t, r2(all.filter(b => typeOf(b) === t).reduce((x, b) => x + out(b), 0))]) : null;
+  const two = !ty && acctOf('A') !== acctOf('V'), byT = two ? ['A', 'V'].map(t => [t, r2(all.filter(b => typeOf(b) === t).reduce((x, b) => x + out(b), 0))]) : null;
   return { name, ty, byT, from, to: to || today(), rows, bf, pay: sum(due), pd: sum(b => num(b.pd)), out: sum(out), bal: r2(bf + sum(out)), age: ageOf(all, to), multi: mem.size > 1, c: clientBy(name) || {}, open };
 }
 const desc = b => b.f ? 'International transfer fee' : b.l.map(l => (l.n || COL[l.c][2].replace('Physiotherapy services', 'Physio').replace(' (oxygen)', '')) + (l.q > 1 ? ' x' + l.q : '')).join(', ') + (b.co ? ' (combo)' : '') || b.cc || 'Session';

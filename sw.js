@@ -1,5 +1,5 @@
 /* App shell only: client records never pass through this cache. */
-const C='vital-bookings-31',F=['./','index.html','core.js','files.js','app.js','app.css','logo.png','logo-vital.png','manifest.webmanifest','icon-192.png','vendor/exceljs.min.js','vendor/jspdf.umd.min.js','vendor/fonts.js','offline.html'];
+const C='vital-bookings-32',F=['./','index.html','core.js','files.js','app.js','app.css','logo.png','logo-vital.png','manifest.webmanifest','icon-192.png','vendor/exceljs.min.js','vendor/jspdf.umd.min.js','vendor/fonts.js','offline.html'];
 /* Each version is stored whole and served from the device first, so the app opens at once with no, or bad, internet. */
 // Offline store of this app only. It is kept in this app's own database, not in the shared browser cache:
 // all apps on this web address share that cache, and another app's update could empty it.
