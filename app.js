@@ -1,25 +1,25 @@
 const OFFC = !!document.getElementById('offc');                       // true in the offline copy that opens with a double-click
 /* Screens */
 'use strict';
-const V = { tab: 'cal', cal: innerWidth < 700 ? 'day' : 'week', d: today(), q: '', from: '', to: '', st: 'all', sel: new Set(), pg: 0, cq: '', cpg: 0, iv: null, draft: null, sn: '', sf: '', sto: today(), so: false, sdt: true, imp: null, ph: '', cs: '', pf: today().slice(0, 8) + '01', pt: iso(new Date(+today().slice(0, 4), +today().slice(5, 7), 0)), pp: null, ad: today(), agq: '', mail: false, md: iso(new Date(+today().slice(0, 4), +today().slice(5, 7), 0)), mo: null, ty: '', sty: '', agt: '', lt: 'V', next: null, agk: 'n', agd: 1, agf: '', agr: '' };
+const V = { tab: 'cal', cal: innerWidth < 700 ? 'day' : 'week', d: today(), q: '', from: '', to: '', st: 'all', sel: new Set(), pg: 0, cq: '', cpg: 0, iv: null, draft: null, sn: '', sf: '', sto: today(), so: false, sdt: true, imp: null, ph: '', cs: '', pf: today().slice(0, 8) + '01', pt: iso(new Date(+today().slice(0, 4), +today().slice(5, 7), 0)), pp: null, ad: today(), agq: '', mail: false, md: iso(new Date(+today().slice(0, 4), +today().slice(5, 7), 0)), mo: null, ty: '', sty: '', agt: '', lt: 'V', next: null, agk: 'n', agd: 1, agf: '', agr: '', bq: '', bs: 'all', bfr: '', bto: '', bp: 0 };
 try { Object.assign(V, JSON.parse(localStorage.getItem('ab-view') || '{}')); } catch { }
 const remember = () => { try { localStorage.setItem('ab-view', JSON.stringify({ cal: V.cal })); } catch { } };
-const TABS = [['cal', 'Calendar'], ['tx', 'Transactions'], ['inv', 'Invoices'], ['stm', 'Statements'], ['age', 'Age analysis'], ['phy', 'Physio summary'], ['cli', 'Clients'], ['rate', 'Rates & setup'], ['data', 'Data Input'], ['usr', 'Users'], ['aud', 'Audit trail']], ADMIN_TABS = ['phy', 'rate', 'data', 'usr', 'aud'];
+const TABS = [['cal', 'Calendar'], ['tx', 'Transactions'], ['bank', 'Bank statements'], ['inv', 'Invoices'], ['stm', 'Statements'], ['age', 'Age analysis'], ['phy', 'Physio summary'], ['cli', 'Clients'], ['rate', 'Rates & setup'], ['data', 'Data Input'], ['usr', 'Users'], ['aud', 'Audit trail']], ADMIN_TABS = ['bank', 'phy', 'rate', 'data', 'usr', 'aud'];
 const tabs = () => TABS.filter(([k]) => isAdmin() || !ADMIN_TABS.includes(k));
 /* Actions only administrators may take. */
-const ADMIN = ['mlopen', 'mlsave', 'mlsend', 'pxl', 'phopen', 'commdlg', 'commsave', 'blk', 'blkedit', 'blksave', 'blkdel', 'bdel', 'cdel', 'ivvoid', 'xl', 'bk', 'svcsave', 'svcadd', 'svcdel', 'setsave', 'letsave', 'numsave', 'syncon', 'syncoff', 'syncnow', 'uadd', 'uaddok', 'ucode', 'urole', 'uoff', 'uon'];
+const ADMIN = [...Object.keys(BA), 'mlopen', 'mlsave', 'mlsend', 'pxl', 'phopen', 'commdlg', 'commsave', 'blk', 'blkedit', 'blksave', 'blkdel', 'bdel', 'cdel', 'ivvoid', 'xl', 'bk', 'svcsave', 'svcadd', 'svcdel', 'setsave', 'letsave', 'numsave', 'syncon', 'syncoff', 'syncnow', 'uadd', 'uaddok', 'ucode', 'urole', 'uoff', 'uon'];
 const H0 = 6, H1 = 21, PX = 52, HUE = ['#2f55d4', '#b3261e', '#0f766e', '#8a4b08', '#7a2e8e', '#3f6212', '#9d174d', '#155e75'];
 const hue = p => { const i = physios().indexOf(p); return i < 0 ? '#4b5563' : HUE[i % HUE.length]; };
 let tT; function toast(t, bad) { const e = $('#toast'); e.textContent = t; e.className = 'on' + (bad ? ' bad' : ''); clearTimeout(tT); tT = setTimeout(() => e.className = '', bad ? 7000 : 3500); }
 function syncLabel() { const e = $('#sync'); if (e) { e.textContent = store.msg; e.className = store.bad ? 'bad' : ''; } }
 const opt = (v, l, s) => `<option value="${esc(v)}"${v === s ? ' selected' : ''}>${esc(l)}</option>`;
-const pill = b => `<span class="pill ${status(b)}">${STN[status(b)]}</span>`;
+const pill = b => `<span class="pill ${b.oa ? 'paid' : status(b)}">${b.oa ? 'On account' : STN[status(b)]}</span>`;
 
 function render() {
   if (!U) return; if (!tabs().some(([k]) => k === V.tab)) V.tab = 'cal'; $$('[data-admin]').forEach(e => e.hidden = !isAdmin()); $$('[data-gh]').forEach(e => e.hidden = HOST !== 'github'); $('#me').textContent = U.n;
   const a = document.activeElement, f = a && a.id && $('#main').contains(a) ? [a.id, a.selectionStart] : null, sy = $('.grid') ? $('.grid').scrollTop : null;
   $('#tabs').innerHTML = tabs().map(([k, n]) => `<button data-a="tab" data-v="${k}"${V.tab === k ? ' aria-current="page"' : ''}>${n}</button>`).join('');
-  $('#main').innerHTML = tools() + { cal, tx, inv, stm, age, phy, cli, rate, data, usr, aud }[V.tab]();
+  $('#main').innerHTML = tools() + { cal, tx, bank, inv, stm, age, phy, cli, rate, data, usr, aud }[V.tab]();
   const g = $('.grid'); if (g) g.scrollTop = sy ?? ($('.nt .ev') ? 0 : (8 - H0) * PX - 14);
   if (f) { const e = document.getElementById(f[0]); if (e) { e.focus({ preventScroll: true }); try { e.setSelectionRange(f[1], f[1]); } catch { } } }
   $$('[data-combo]', $('#main')).forEach(combo);
@@ -292,7 +292,7 @@ function combo(i) {
     const hit = names.filter(n => { const w = fold(n); return ts.every(t => w.includes(t)); }).sort((a, b) => q ? fold(b).startsWith(q) - fold(a).startsWith(q) : 0);
     const sim = q && !ex ? similar(i.value).map(c => c.n).filter(n => !hit.includes(n)) : []; items = [...hit.slice(0, 400), ...sim]; const li = (n, k) => `<span role="option" data-k="${k}">${esc(n)}</span>`;
     box.innerHTML = hit.slice(0, 400).map(li).join('') + (sim.length ? '<small>Similar names on the list</small>' + sim.map((n, k) => li(n, k + Math.min(400, hit.length))).join('') : '') +
-      (!names.length ? '<small>The client list is empty. Load the workbook under Data Input.</small>' : '') + (!ex && norm(i.value) && i.id !== 'sn' ? `<span class="new" data-new>${items.length ? 'None of these: add' : 'Not on the list: add'} “${esc(norm(i.value))}” as a new client</span>` : !items.length && names.length ? '<small>No match</small>' : '');
+      (!names.length ? '<small>The client list is empty. Load the workbook under Data Input.</small>' : '') + (!ex && norm(i.value) && i.id !== 'sn' && i.id !== 'bkc' ? `<span class="new" data-new>${items.length ? 'None of these: add' : 'Not on the list: add'} “${esc(norm(i.value))}” as a new client</span>` : !items.length && names.length ? '<small>No match</small>' : '');
     box.hidden = false; box.scrollTop = 0; i.setAttribute('aria-expanded', 'true'); hi = -1;
   };
   const hide = () => { box.hidden = true; i.setAttribute('aria-expanded', 'false'); };
@@ -305,7 +305,7 @@ function combo(i) {
     else if (e.key === 'Enter') { e.preventDefault(); if (!box.hidden && hi >= 0) pick(items[hi]); else if (listed(i.value)) pick(listed(i.value)); else show(); } else if (e.key === 'Escape' && !box.hidden) { e.preventDefault(); e.stopPropagation(); hide(); }
   };
   box.onmousedown = e => { e.preventDefault(); const o = e.target.closest('span[data-k],span[data-new]'); if (o) o.dataset.k ? pick(items[+o.dataset.k]) : pick(norm(i.value), 1); };
-  i.onblur = () => { hide(); if (picked || i.value === start || !norm(i.value)) return; const n = listed(i.value); if (n) pick(n); else if (i.id !== 'bcl') { toast(`“${norm(i.value)}” is not on the client list. Pick a name from the list${i.id === 'sn' ? '' : ', or choose to add it as new'}.`, 1); i.value = start; } };
+  i.onblur = () => { hide(); if (picked || i.value === start || !norm(i.value)) return; const n = listed(i.value); if (n) pick(n); else if (i.id !== 'bcl') { toast(`“${norm(i.value)}” is not on the client list. Pick a name from the list${i.id === 'sn' || i.id === 'bkc' ? '' : ', or choose to add it as new'}.`, 1); i.value = start; } };
 }
 
 /* ---------- booking dialog ---------- */
@@ -415,7 +415,9 @@ function payOk() {
   const u = []; PAY.forEach(b => { if (a <= .004 && !share[b.id]) return; const x = PAY.length === 1 ? a : Math.min(a, owed(b)); a = r2(a - x); u.push({ ...S.b[b.id], ...(share[b.id] ? { dc: share[b.id] } : {}), pd: r2(num(S.b[b.id].pd) + x), m: how, rd: $('#pd').value, rn: norm($('#pr').value) || b.rn }); });
   put('b', u); const fol = followDisc(u.map(b => b.id)); V.sel.clear(); closeD(); render(); toast((u.length === 1 ? `Marked as paid by ${how}.` : `${u.length} transactions marked as paid by ${how}.`) + (fol.length ? ` Discount shown on ${fol.map(v => v.no).join(', ')}.` : ''));
 }
+const fromBank = () => toast(`This payment came from a bank statement. ${isAdmin() ? 'Undo it' : 'Ask an administrator to undo it'} on the Bank statements tab.`, 1);
 function unpay(ids) {
+  const on = bankOn(); if (ids.some(i => on[i] && num((S.b[i] || {}).pd))) return fromBank();
   const l = ids.map(i => S.b[i]).filter(b => b && num(b.pd)); if (!l.length) return toast('No payments recorded in this selection.');
   ask('Mark as not paid', `This removes ${money(l.reduce((t, b) => t + b.pd, 0))} of recorded payments from ${l.length === 1 ? esc(l[0].cl) + ', ' + fd(l[0].d) : l.length + ' transactions'}.`, 'Mark as not paid', () => { put('b', l.map(b => ({ ...b, pd: 0, dc: 0, m: '', rd: '', rn: '' }))); followDisc(ids); V.sel.clear(); render(); });
 }
@@ -425,11 +427,12 @@ let ASK; function ask(t, body, yes, f) { ASK = f; dlg(t, `<p>${body}</p>`, `<but
 const run = async (f, b) => { if (b) b.disabled = true; try { await f(); } catch (e) { console.error(e); toast(e.message || 'Something went wrong', 1); } if (b && b.isConnected) b.disabled = false; };
 const cur = () => S.i[V.iv];
 const A = {
+  ...BA,
   csx: () => { V.cs = ''; render(); }, cname: v => { V.cs = V.csn = v; render(); },
   tab: v => { V.tab = v; V.iv = null; V.cs = ''; V.pp = null; V.mail = false; V.mo = null; render(); scrollTo(0, 0); }, view: v => { V.cal = v; remember(); render(); }, day: v => { V.d = v; V.cal = 'day'; V.cs = ''; render(); },
   nav: v => { if (v === '0') V.d = today(); else if (V.cal === 'month') { const d = toD(V.d.slice(0, 8) + '01'); d.setMonth(d.getMonth() + +v); V.d = iso(d); } else V.d = addD(V.d, v * (V.cal === 'week' ? 7 : 1)); render(); },
   slot: (v, el, e) => { const y = e.clientY - el.getBoundingClientRect().top, m = Math.floor((H0 * 60 + y / PX * 60) / 30) * 30; bookDlg(blank({ d: v, t: m2t(m), py: el.dataset.p || V.ph || ownPy() }), true); },
-  book: () => bookDlg(blank({ t: '08:00', py: V.ph || ownPy() }), true), edit: v => S.b[v] && bookDlg(S.b[v]), close: closeD, askok: () => { closeD(); ASK(); },
+  book: () => bookDlg(blank({ t: '08:00', py: V.ph || ownPy() }), true), edit: v => S.b[v] && (S.b[v].oa ? fromBank() : bookDlg(S.b[v])), close: closeD, askok: () => { closeD(); ASK(); },
   qty: (v, el) => { const s0 = services().find(s => s.id === v), pair = s0.cat && s0.rule !== 'all'; if (pair) services().filter(s => s.cat === s0.cat).forEach(s => delete E.q[s.id]); el.dataset.q ? E.q[v] = +el.dataset.q : delete E.q[v]; const s = $('.db').scrollTop; drawSvc(pair); $('.db').scrollTop = s; }, radd: () => { E.rest.push({ c: 'OT', q: 1, r: 0 }); drawSvc(); }, rdel: v => { E.rest.splice(+v, 1); drawSvc(); },
   bfull: () => { calc(); $('#bpd').value = r2(num(E.np) - E.dc); if (!$('#brd').value) $('#brd').value = today(); if (!$('#bm').value) { $('#bm').focus(); toast('Now choose the payment method.'); } }, bnone: () => { $('#bpd').value = ''; $('#bm').value = ''; $('#brd').value = ''; $('#brn').value = ''; E.dcMan = false; E.dc = 0; $('#bdc').value = ''; calc(); },
   bsave: () => saveBooking(), bcancel: () => saveBooking({ st: E.st === 'x' ? '' : 'x' }),
@@ -515,16 +518,17 @@ document.addEventListener('click', e => { const el = e.target.closest('[data-a]'
 document.addEventListener('pick', e => {
   const i = e.target.id, n = e.detail;
   if (i === 'bcl') { const c = clientBy(n); if (c) { $('#bct').value = c.cty || ''; if (c.rt) { $('#brt').value = c.rt; E.rt = c.rt; } drawSvc(1); } }
-  if (i === 'dbt') { billTo(n); render(); } if (i === 'sn') { V.sn = (clientBy(n) || {}).n || n; render(); }
+  if (i === 'bkc') bankDlg(BK.id, (clientBy(n) || {}).n || n); if (i === 'dbt') { billTo(n); render(); } if (i === 'sn') { V.sn = (clientBy(n) || {}).n || n; render(); }
 });
 document.addEventListener('input', e => {
   const i = e.target.id, v = e.target.value, d = e.target.dataset;
-  if (i === 'auq') { V.auq = v; V.apg = 0; render(); } else if (i === 'txq') { V.q = v; V.pg = 0; render(); } else if (i === 'cse') { V.cs = v; V.csn = null; render(); } else if (i === 'agq') { V.agq = v; render(); } else if (i === 'mlsub') { V.mo.sub = v; } else if (i === 'mlmsg') { V.mo.msg = v; } else if (i === 'cq') { V.cq = v; V.cpg = 0; render(); } else if (i === 'bco') calc(); else if (i === 'bdc') { E.dcMan = true; setDisc(num(P(v)), 1); calc(); } else if (i === 'pdc') { const t = r2(PAY.reduce((s, b) => s + out(b), 0)); PAY.man = true; $('#pa').value = Math.max(0, r2(t - num(P(v)))).toFixed(2); }
+  if (i === 'bkq') { V.bq = v; V.bp = 0; render(); } else if (d.bku || i === 'bkacc') bankSum(); else if (i === 'auq') { V.auq = v; V.apg = 0; render(); } else if (i === 'txq') { V.q = v; V.pg = 0; render(); } else if (i === 'cse') { V.cs = v; V.csn = null; render(); } else if (i === 'agq') { V.agq = v; render(); } else if (i === 'mlsub') { V.mo.sub = v; } else if (i === 'mlmsg') { V.mo.msg = v; } else if (i === 'cq') { V.cq = v; V.cpg = 0; render(); } else if (i === 'bco') calc(); else if (i === 'bdc') { E.dcMan = true; setDisc(num(P(v)), 1); calc(); } else if (i === 'pdc') { const t = r2(PAY.reduce((s, b) => s + out(b), 0)); PAY.man = true; $('#pa').value = Math.max(0, r2(t - num(P(v)))).toFixed(2); }
   else if (d.rate) { E.r[d.rate] = P(v); calc(); } else if (d.rr) { E.rest[d.rr].q = 1; E.rest[d.rr].r = P(v); calc(); } else if (d.rn) { const n = norm(v); n ? E.rest[d.rn].n = n : delete E.rest[d.rn].n; calc(); }
 });
 document.addEventListener('change', async e => {
   const t = e.target, i = t.id, v = t.value, d = t.dataset, D = V.draft;
-  if (d.sel) { t.checked ? V.sel.add(d.sel) : V.sel.delete(d.sel); render(); } else if (i === 'txall') { txList().forEach(b => t.checked ? V.sel.add(b.id) : V.sel.delete(b.id)); render(); }
+  if (i === 'fbank' && t.files[0]) { const f = t.files[0]; t.value = ''; run(() => takeBank(f)); } else if (i === 'bks') { V.bs = v; V.bp = 0; render(); } else if (i === 'bkf') { V.bfr = v; V.bp = 0; render(); } else if (i === 'bkt') { V.bto = v; V.bp = 0; render(); } else if (i === 'bkold') { $('#bkun').hidden = t.checked; }
+  else if (d.sel) { t.checked ? V.sel.add(d.sel) : V.sel.delete(d.sel); render(); } else if (i === 'txall') { txList().forEach(b => t.checked ? V.sel.add(b.id) : V.sel.delete(b.id)); render(); }
   else if (i === 'asg' && v) { const l = [...V.sel].map(x => S.b[x]).filter(b => b && b.py !== v).map(b => ({ ...b, py: v })), bad = l.flatMap(x => clashOf(x, l).map(o => [x, o])); if (bad.length) { render(); return clashPop(bad); } if (l.length) put('b', l); V.sel.clear(); render(); toast(`${v} assigned to ${l.length} ${l.length === 1 ? 'session' : 'sessions'}.`); }
   else if (t.dataset.role) { const u = userBy(t.dataset.role); if (isFull() && u.id !== U.id) putUser(u.id, { role: v }, 'User rights changed'); render(); } else if (i === 'auu' || i === 'aut' || i === 'auf' || i === 'auz') { V[i] = v; V.apg = 0; render(); }
   else if (i === 'txf') { V.from = v; V.pg = 0; render(); } else if (i === 'txt') { V.to = v; V.pg = 0; render(); } else if (i === 'txm') { V.mth = v; V.pg = 0; render(); } else if (i === 'txs') { V.st = v; V.pg = 0; render(); }

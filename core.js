@@ -103,7 +103,7 @@ const out = b => b.st === 'x' ? 0 : r2(net(b) - num(b.pd));
 const cashDisc = b => b.co ? 0 : r2(b.l.reduce((t, l) => { const s = services().find(s => l.s ? s.id === l.s : s.c === l.c && s.cat && s.cat === b.rt); return t + (s ? s.cd * l.q : 0); }, 0));
 const status = b => b.st === 'x' ? 'cancelled' : out(b) < -.005 ? 'over' : out(b) < .005 ? (num(b.pay) || num(b.pd) ? 'paid' : 'nil') : num(b.pd) > 0 ? 'part' : 'unpaid';
 const STN = { cancelled: 'Cancelled', over: 'Overpaid', paid: 'Paid', nil: 'No charge', part: 'Part paid', unpaid: 'Not paid' };
-const docOf = (k, r) => k === 'b' ? 'b-' + r.id.slice(0, 6) : k === 'i' ? 'i-' + r.id.slice(0, 6) : k === 'c' ? 'c-' + (parseInt(r.id.slice(-2), 36) % 8) : k === 'a' ? 'a-' + r.id.slice(0, 7) : 'g';
+const docOf = (k, r) => k === 'b' ? 'b-' + r.id.slice(0, 6) : k === 'i' ? 'i-' + r.id.slice(0, 6) : k === 'c' ? 'c-' + (parseInt(r.id.slice(-2), 36) % 8) : k === 'a' ? 'a-' + r.id.slice(0, 7) : r.id.startsWith('t-') ? 'g-t' + (parseInt(r.id.slice(-2), 36) % 8) : 'g';
 
 let store, onChange = () => { };
 /* ---------- how a session was paid ---------- */
@@ -129,7 +129,7 @@ function auditOf(k, o, r, act) {
   if (k === 'b') {
     const s = r.x ? o || r : r, at = { ref: r.id, cl: s.cl || '', d: s.d || '', t: s.t || '', py: s.py || '' };
     if (r.x) return A('Booking deleted', o ? desc(o) + ', ' + money(num(o.pay)) : '', at);
-    if (!o) return A(r.f ? 'Transfer fee added' : 'Booked', desc(r) + ', ' + money(num(r.pay)) + (r.e ? ', until ' + r.e : '') + (r.pd ? ', paid ' + money(r.pd) : ''), at);
+    if (!o) return A(r.oa ? 'Payment on account' : r.f ? 'Transfer fee added' : 'Booked', desc(r) + ', ' + money(num(r.pay)) + (r.e ? ', until ' + r.e : '') + (r.pd ? ', paid ' + money(r.pd) : ''), at);
     const ch = Object.entries(FLD).filter(([f]) => (o[f] || '') !== (r[f] || '')).map(([f, [n, s = String]]) => `${n}: ${o[f] ? s(o[f]) : 'blank'} to ${r[f] ? s(r[f]) : 'blank'}`);
     if (desc(o) !== desc(r)) ch.push(`Services: ${desc(o)} to ${desc(r)}`);
     if ((o.st || '') !== (r.st || '')) return A(r.st === 'x' ? 'Booking cancelled' : 'Booking restored', ch.join('; '), at);
@@ -139,6 +139,10 @@ function auditOf(k, o, r, act) {
   if (k === 'c') return A(r.x ? 'Client deleted' : o ? 'Client changed' : 'Client added', o && !r.x ? Object.entries({ n: 'name', no: 'client number', ph: 'phone', em: 'email', vn: 'VAT number', cty: 'client type', rt: 'rate type', g: 'group', gn: 'group number', vt: 'VAT treatment', ma: 'medical aid', mp: 'medical aid plan', mn: 'medical aid number', a: 'address' }).filter(([f]) => String(o[f] || '').replace(/,/g, '') !== String(r[f] || '').replace(/,/g, '')).map(([f, n]) => f === 'n' ? `name ${o.n} to ${r.n}` : n).join(', ') : '', { cl: r.n });
   if (k === 'i') return A(r.st === 'x' ? 'Invoice cancelled' : o ? 'Invoice discount updated' : 'Invoice issued', `${r.no}, ${o && r.st !== 'x' ? `settlement discount ${money(r2(Object.values(r.dcs || {}).reduce((t, x) => t + x, 0)))}, now ` : ''}${money(invTotals(r).inc)} incl. VAT, ${vatLabel(r)}${isEuro(r) ? `, in Euro at R${r.fx}: ${curF(r)(invTotals(invDisp(r)).inc)}` : ''}`, { cl: r.bt, d: r.d });
   if (r.id.startsWith('k-')) return A(r.x ? 'Blocked time removed' : o ? 'Blocked time changed' : 'Time blocked', blkText(r.v), { d: r.v.d, t: r.v.ad ? '' : r.v.t, py: r.v.py || 'All physios' });
+  if (r.id.startsWith('t-')) {
+    if (act === 'quiet') return []; const v = r.v || {}, was = (o && o.v) || {}, n = l => (l || []).length, cl = [...new Set((n(v.al) ? v.al : was.al || []).map(x => (S.b[x.b] || {}).cl).filter(Boolean))].join(', ');
+    return A(r.x ? 'Deposit removed, loaded twice' : n(v.al) > n(was.al) ? 'Deposit allocated' : n(v.al) < n(was.al) ? 'Deposit allocation undone' : v.ig ? 'Deposit marked as not a client payment' : 'Deposit brought back', `${money(v.a)} on ${dmy(v.d)}: ${v.t}${n(v.al) > n(was.al) && v.how ? `. Matched ${{ manual: 'by hand', learnt: 'as the same payer as before' }[v.how] || 'by ' + v.how}` : ''}`, { cl, d: v.d });
+  }
   if (r.id === 'mail') return A('Statement email setup changed', `automatic ${r.v.on ? 'on' : 'off'}`);
   if (r.id === 'comm') return A('Commission changed', Object.entries((r.v || {}).r || {}).map(([n, l]) => [n, (o && o.v && o.v.r[n]) || [], l]).filter(([, a, l]) => JSON.stringify(a) !== JSON.stringify(l)).map(([n, , l]) => `${n} ${l[l.length - 1].p}% from ${l[l.length - 1].m}`).join(', '));
   return A(act || { services: 'Rates changed', physios: 'Physio list changed', vat: 'VAT rate changed', hols: 'Extra holidays changed', invFrom: 'Invoice numbering changed', letter: 'Vital letterhead changed', letterA: 'Anita van der Lingen letterhead changed' }[r.id] || 'Setup changed', act && r.v ? r.v.n || '' : '');

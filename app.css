@@ -62,3 +62,8 @@ dialog{border:0;border-radius:14px;padding:0;width:min(760px,calc(100vw - 16px))
 .srt{border:0;background:none;padding:0;min-height:0;font:inherit;color:inherit;cursor:pointer}.srt:hover{color:var(--blue);text-decoration:underline}[aria-sort] .srt{color:var(--blue)}[aria-sort=ascending] .srt::after{content:' ▲'}[aria-sort=descending] .srt::after{content:' ▼'}
 .fxn{text-align:right;font-size:12px;margin:4px 0}
 @media(max-width:760px){#top .row{flex-wrap:wrap}}
+
+.card.up{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:end}.card.up label{flex:1 1 320px}.card.up .sub{flex-basis:100%;margin:0}
+.sug{color:#55607a}.nw{flex-wrap:nowrap;gap:6px}.bt{overflow-wrap:anywhere}.bank .bt{min-width:200px}.pv{max-height:44vh}.pv td:first-child{width:34px}[data-bku]{width:110px;text-align:right}
+@media(min-width:900px){#tabs button{padding-left:clamp(6px,.75vw,15px);padding-right:clamp(6px,.75vw,15px)}.bank td:first-child{white-space:nowrap}.bank td:nth-child(6){max-width:190px}}
+@media(min-width:900px) and (max-width:1380px){#tabs{gap:0}#tabs button{font-size:14.5px}}
