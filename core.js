@@ -94,7 +94,7 @@ const r6 = n => Math.round(n * 1e6) / 1e6;
 /* The physio services of a booking, after their share of a combo price and the cash discount. Recovery services (HBOT, sauna, boots, ice bath, towel) earn no commission, also when a physio is on the booking. */
 const phNet = b => { if (b.st === 'x' || b.f || !b.l.some(isPh)) return 0; const s = lineSum(b), p = s ? num(b.pay) * lineSum({ l: b.l.filter(isPh) }) / s : num(b.pay); return Math.max(0, r6(p - num(b.dc))); };
 /* Billed excluding VAT: as on the invoice, or at the client's usual VAT treatment until it is invoiced. Zero rated has no VAT to take off. */
-const exVat = b => { const v = invOf(b), z = v ? v.vt !== 'S' : (clientBy(b.cl) || {}).vt === 'Z', r = v && !z ? num(v.vr) : vatRate(), a = phNet(b); return z ? a : r6(a * 100 / (100 + r)); };
+const exVat = b => { const v = invOf(b), z = v ? v.vt !== 'S' : typeOf(b) === 'V' || (clientBy(b.cl) || {}).vt === 'Z', r = v && !z ? num(v.vr) : vatRate(), a = phNet(b); return z ? a : r6(a * 100 / (100 + r)); };
 const comm = b => b.py && !b.f ? r6(exVat(b) * commPct(b.py, b.d) / 100) : 0;
 const lineSum = b => r2(b.l.reduce((t, l) => t + l.q * l.r, 0));
 const net = b => r2(num(b.pay) - num(b.dc));                      // pay = the price, dc = settlement discount given
