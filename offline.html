@@ -1176,11 +1176,12 @@ const isEuro = v => /euro/i.test(v.cur || '') && num(v.fx) > 0, curF = v => isEu
 const invDisp = v => isEuro(v) ? { ...v, ln: v.ln.map(l => ({ ...l, r: l.e ?? r2(l.r / v.fx) })) } : v;
 const fxNote = v => isEuro(v) && v.vt === 'S' ? (t => `Rand value at R${v.fx} to €1: excl VAT ${money(t.ex)}, VAT ${money(t.vat)}, incl VAT ${money(t.inc)}`)(invTotals(v)) : '';
 const LOGO = { A: document.querySelector('#top img').src, V: document.getElementById('lv').src };
+const bare = L => ![...L.left, ...L.right].some(Boolean);                     // logo only, no address block
 function invoiceHTML(v) {
   const fx = fxNote(v), money = curF(v); v = invDisp(v);
   const ty = v.ty || 'V', L = letter(ty), T = invTotals(v), box = (h, rows) => `<div class="ih">${h}</div>${rows.map(r => `<div class="ic">${esc(r) || '&nbsp;'}</div>`).join('')}`;
   return `<div class="paper"><div class="ilogo ${ty}"><img src="${LOGO[ty]}" alt="${ty === 'V' ? 'Vital Recovery' : TYN.A}"></div>${v.st === 'x' ? '<div class="void">CANCELLED</div>' : ''}
-  <div class="i2"><div>${L.left.map(x => `<b>${esc(x)}</b>`).join('')}</div><div>${L.right.map(x => `<b>${esc(x)}</b>`).join('')}</div></div>
+  ${bare(L) ? '' : `<div class="i2"><div>${L.left.map(x => `<b>${esc(x)}</b>`).join('')}</div><div>${L.right.map(x => `<b>${esc(x)}</b>`).join('')}</div></div>`}
   <div class="i2"><div>${box('DELIVERED TO:', v.dl)}${box('INVOICED TO:', v.il)}<div class="ivn"><span>CUSTOMER VAT NUMBER:</span><b>${esc(v.vn)}</b></div></div>
   <div class="i22"><div>${box('INVOICE #:', [v.no])}</div><div>${box('DATE:', [dmy(v.d)])}</div><div>${box('VAT APPLIED:', [vatLabel(v)])}</div><div>${box('CURRENCY:', [v.cur])}</div></div></div>
   <div class="scroll"><table class="it"><thead><tr><th>PATIENT<th>DESCRIPTION<th>QTY<th>SESSIONS<th>VAT<th>AMOUNT EXCL VAT<th>AMOUNT INCL VAT</tr></thead><tbody>${invLines(v).map(l => `<tr><td>${esc(l.p)}<td>${esc(l.ds)}<td>${l.q}<td>${money(l.r)}<td>${money(l.vat)}<td>${money(l.ex)}<td>${money(l.inc)}</tr>`).join('')}</tbody><tfoot><tr><td colspan="4">TOTAL<td>${money(T.vat)}<td>${money(T.ex)}<td>${money(T.inc)}</tr></tfoot></table></div>${fx ? `<p class="fxn">${fx}</p>` : ''}
@@ -1206,7 +1207,7 @@ async function invoicePDF(v, print) {
   L.left.forEach((s, i) => T(s, x0, 48 + i * H, { b: 1 })); L.right.forEach((s, i) => T(s, mid, 48 + i * H, { b: 1 }));
   const bar = (s, x, y, w, c = PE, a) => { F(c, x, y, w, 5); T(s, a === 'right' ? x + w - 1 : a === 'center' ? x + w / 2 : x + 1, y + 3.6, { b: 1, s: 10.5, c: WH, a }); };
   const cell = (s, x, y, w, a) => { B(x, y, w, H); T(s, a === 'right' ? x + w - 1 : a === 'center' ? x + w / 2 : x + 1, y + 3.3, { b: 1, a, w: w - 2 }); };
-  let y = 69; bar('DELIVERED TO:', x0, y, 85); bar('INVOICE #:', mid, y, 44); bar('DATE:', 172, y, 23);
+  let y = bare(L) ? 47 : 69; bar('DELIVERED TO:', x0, y, 85); bar('INVOICE #:', mid, y, 44); bar('DATE:', 172, y, 23);
   cell(v.no, mid, y + 5, 44); cell(dmy(v.d), 172, y + 5, 23); v.dl.forEach((s, i) => cell(s, x0, y + 5 + i * H, 85));
   y += 5 + v.dl.length * H + 1.5; bar('INVOICED TO:', x0, y, 85); v.il.forEach((s, i) => cell(s, x0, y + 5 + i * H, 85));
   const yb = y + 5 + (v.il.length - 1) * H; bar('VAT APPLIED:', mid, yb - .5, 44, PE, 'center'); bar('CURRENCY:', 172, yb - .5, 23, PE, 'right');
@@ -1241,7 +1242,7 @@ async function invoiceXLSX(v) {
   ws.columns = [4.3, 28.9, 27, 6.6, 12.1, 13.5, 13.5, 14].map(width => ({ width })); const f = (s = 10, b = true, c) => ({ name: 'Calibri', size: s, bold: b, ...(c ? { color: { argb: c } } : {}) }), W = 'FFFFFFFF';
   const set = (a, val, font = f(), o = {}) => { const c = ws.getCell(a); c.value = val === '' ? null : val; c.font = font; if (o.bg) c.fill = fill(o.bg); if (o.b) c.border = { top: hair, left: hair, bottom: hair, right: hair }; if (o.a) c.alignment = { horizontal: o.a, vertical: 'middle', wrapText: !!o.wr }; if (o.nf) c.numFmt = o.nf; return c; };
   ws.getRow(1).height = 91; ws.addImage(wb.addImage({ buffer: await logoBuf(ty), extension: 'png' }), { tl: { col: 1, row: 0 }, ext: ty === 'V' ? { width: 400, height: 115 } : { width: 212, height: 120 } });
-  L.left.forEach((s, i) => set('B' + (3 + i), s)); L.right.forEach((s, i) => set('E' + (3 + i), s));
+  L.left.forEach((s, i) => set('B' + (3 + i), s)); L.right.forEach((s, i) => set('E' + (3 + i), s)); if (bare(L)) [2, 3, 4, 5, 6, 7].forEach(i => ws.getRow(i).height = 4);
   const row2 = (n, s, o) => { ws.mergeCells(`B${n}:C${n}`); set('B' + n, s, o ? f(12, true, W) : f(), o ? { bg: PETROL } : { b: 1, a: 'left' }); };
   const e2 = (n, s, o, a) => { ws.mergeCells(`E${n}:F${n}`); set('E' + n, s, o ? f(12, true, W) : f(), { ...(o ? { bg: PETROL } : { b: 1 }), a }); };
   let n = 8; row2(n, 'DELIVERED TO:', 1); e2(n, 'INVOICE #:', 1); set('H8', 'DATE:', f(12, true, W), { bg: PETROL }); e2(9, v.no); set('H9', new Date(v.d + 'T00:00:00Z'), f(), { b: 1, nf: 'dd/mm/yyyy', a: 'right' });
@@ -1306,7 +1307,7 @@ function drawDetail(X, rows, y) {
   }); return at;
 }
 async function detailPDF(rows, title, name, print) {
-  const X = await pdfDoc(), { p, img, T, F } = X, L = letter(); X.logo(15, 11, 26); T('TRANSACTION DETAIL', 195, 24, { b: 1, s: 17, a: 'right', c: PE }); T(title, 195, 31, { b: 1, s: 10, a: 'right', w: 95 });
+  const X = await pdfDoc(), { p, img, T, F } = X, L = letter('A'); X.logo(15, 11, 26); T('TRANSACTION DETAIL', 195, 24, { b: 1, s: 17, a: 'right', c: PE }); T(title, 195, 31, { b: 1, s: 10, a: 'right', w: 95 });
   L.left.forEach((x, i) => T(x, 15, 42 + i * 4.5, { b: 1 })); L.right.slice(0, 3).forEach((x, i) => T(x, 110, 42 + i * 4.5, { b: 1 })); drawDetail(X, rows, 58);
   await outPDF(name, p, print);
 }
