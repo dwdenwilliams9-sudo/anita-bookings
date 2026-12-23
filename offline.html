@@ -2304,9 +2304,14 @@ function gate(step, o = {}) {
     form('Offline copy', '<p>Choose the offline file you downloaded from the app. Its name starts with <b>Anita Bookings offline</b> and ends with <b>.json</b>, and it is usually in your Downloads folder.</p><input type="file" id="sfile" accept=".json" aria-label="Offline file">', 'Continue', async () => { throw Error('Choose the offline file first.'); }); return sfile();
   }
   if (store.old && step !== 'first') { form('Booking calendar', '<p>Each person now has their own profile. Den or Beunda goes first: enter the access code you used until now.</p><label>Access code used until now <input id="code" type="password" autocomplete="current-password"></label>', 'Continue', async () => { await store.openOld($('#code').value); store.old = false; gate('first', { has: false }); }, '<details class="hist" open><summary>Sent a setup file?</summary><p>Choose it here, then pick your name and enter your setup code:</p><input type="file" id="sfile" accept=".json" aria-label="Setup file"></details>'); return sfile(); }
+  /* The practice is already set up, so a new device only opens a setup or offline file; it never starts empty records.
+     Setting up stays possible only in the Claude copy while nobody has a code yet, and when moving on from the old single code. */
+  if (!set && HOST === 'github' && step !== 'first') {
+    form('Booking calendar', '<p>The app is not linked to the practice’s records on this device yet.</p><p>Ask Den or Beunda for a <b>setup file</b>, save it on this device and choose it here. You then choose your name and enter your code.</p><input type="file" id="sfile" accept=".json" aria-label="Setup file or offline file">', 'Continue', async () => { throw Error('Choose the setup file first.'); });
+    return sfile();
+  }
   if (!set) {
-    const setup = HOST === 'github' ? '<hr><p><b>Already have the practice’s records?</b> Do not set up the practice again. Open your setup file or offline file here:</p><input type="file" id="sfile" accept=".json" aria-label="Setup file">' : '';
-    form('Booking calendar', `<p>First time here. A full administrator sets up the practice, then gives everyone else a setup code.</p>${who(L.filter(u => u.role === 'full'))}`, 'Set up the practice', async () => { const u = me(); choose(u, rnd(32), 'Practice set up'); }, step === 'first' ? '' : setup);
+    form('Booking calendar', `<p>First time here. A full administrator starts, then gives everyone else a setup code.</p>${who(L.filter(u => u.role === 'full'))}`, 'Continue', async () => { const u = me(); choose(u, rnd(32), 'Practice set up'); });
     return sfile();
   }
   function sfile() { const s = $('#sfile'); if (s) s.onchange = async () => { try { await store.takeSetup(await s.files[0].text()); await store.look(); gate('', { has: true }); } catch (x) { $('#gerr').textContent = x instanceof SyntaxError ? 'That is not a setup file or offline file from this app.' : x.message; } }; }
