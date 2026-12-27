@@ -86,16 +86,31 @@ const clients = () => live('c').sort((a, b) => a.n.localeCompare(b.n, undefined,
 const clientBy = n => { const k = key(n), f = fold(n), l = live('c'); return k ? l.find(c => key(c.n) === k) || (f && l.find(c => fold(c.n) === f)) || undefined : undefined; };
 /* Clients already listed whose name looks like the typed one: same first name, or a spelling slip. */
 function similar(n) { const f = fold(n), a = f.split(' ')[0]; if (f.length < 2) return []; return clients().filter(c => { const g = fold(c.n); return g !== f && (g.split(' ')[0] === a || g.startsWith(f) || (f.length > 3 && lev(f, g) <= (f.length > 6 ? 2 : 1))); }).slice(0, 12); }
-/* Commission: a percentage per physio, of the month's total billed excluding VAT. v = { r: { name: [{ m: 'YYYY-MM', p }] } }; a new percentage counts from its month, so earlier months keep theirs. The first one also covers the months before it. */
+/* Commission: a percentage per physio, of the month's total billed excluding VAT. v = { r: { name: [{ m: 'YYYY-MM', p, t, w }] } }; a new percentage counts from its month, so earlier months keep theirs. The first one also covers the months before it.
+   t = monthly turnover (physio services excluding VAT) that must be exceeded before commission is earned, 0 = none; w = 'all' pays on the whole month once t is exceeded, otherwise only on the part above t. */
 const commCfg = () => cfg('comm', { r: {} });
-const commPct = (py, d) => { const l = [...(commCfg().r[py] || [])].sort((a, b) => a.m < b.m ? -1 : 1), m = d.slice(0, 7); return l.length ? num((l.filter(x => x.m <= m).pop() || l[0]).p) : 0; };
+const commRule = (py, d) => { const l = [...(commCfg().r[py] || [])].sort((a, b) => a.m < b.m ? -1 : 1), m = d.slice(0, 7), x = l.filter(x => x.m <= m).pop() || l[0] || {}; return { p: num(x.p), t: num(x.t), w: x.w === 'all' ? 'all' : '' }; };
+const commPct = (py, d) => commRule(py, d).p;
+const commTxt = r => r.t ? r.w === 'all' ? `on all of the month once ${money(r.t)} is exceeded` : `on the part above ${money(r.t)} a month` : '';
 /* Kept unrounded per session and rounded on the total, so that a month agrees with the same sum done by hand. */
 const r6 = n => Math.round(n * 1e6) / 1e6;
 /* The physio services of a booking, after their share of a combo price and the cash discount. Recovery services (HBOT, sauna, boots, ice bath, towel) earn no commission, also when a physio is on the booking. */
 const phNet = b => { if (b.st === 'x' || b.f || !b.l.some(isPh)) return 0; const s = lineSum(b), p = s ? num(b.pay) * lineSum({ l: b.l.filter(isPh) }) / s : num(b.pay); return Math.max(0, r6(p - num(b.dc))); };
 /* Billed excluding VAT: as on the invoice, or at the client's usual VAT treatment until it is invoiced. Zero rated has no VAT to take off. */
 const exVat = b => { const v = invOf(b), z = v ? v.vt !== 'S' : typeOf(b) === 'V' || (clientBy(b.cl) || {}).vt === 'Z', r = v && !z ? num(v.vr) : vatRate(), a = phNet(b); return z ? a : r6(a * 100 / (100 + r)); };
-const comm = b => b.py && !b.f ? r6(exVat(b) * commPct(b.py, b.d) / 100) : 0;
+/* The part of a session that earns commission. The threshold is always tested on the physio's whole calendar month, in date and time order, whatever period is on the screen. Kept until a record changes. */
+let CX = null;
+function commOn(b) {
+  if (!b.py || b.f || b.st === 'x') return 0; const r = commRule(b.py, b.d); if (!r.t) return exVat(b);
+  if (!CX) { CX = {}; bookings().forEach(x => { if (x.py && !x.f && x.st !== 'x' && commRule(x.py, x.d).t) { const k = x.py + '|' + x.d.slice(0, 7); (CX[k] = CX[k] || { l: [] }).l.push(x); } }); }
+  const g = CX[b.py + '|' + b.d.slice(0, 7)]; if (!g) return 0;
+  if (!g.on) {
+    const at = x => x.d + (x.t || '99:99') + x.id, tot = r6(g.l.reduce((t, x) => t + exVat(x), 0)); let run = 0; g.on = {};
+    g.l.sort((x, y) => at(x) < at(y) ? -1 : 1).forEach(x => { const v = exVat(x), was = Math.max(0, run - r.t); run = r6(run + v); g.on[x.id] = r.w === 'all' ? (tot > r.t + .004 ? v : 0) : r6(Math.max(0, run - r.t) - was); });
+  }
+  return num(g.on[b.id]);
+}
+const comm = b => b.py && !b.f ? r6(commOn(b) * commPct(b.py, b.d) / 100) : 0;
 const lineSum = b => r2(b.l.reduce((t, l) => t + l.q * l.r, 0));
 const net = b => r2(num(b.pay) - num(b.dc));                      // pay = the price, dc = settlement discount given
 const due = b => b.st === 'x' ? 0 : net(b);
@@ -144,7 +159,7 @@ function auditOf(k, o, r, act) {
     return A(r.x ? 'Deposit removed, loaded twice' : n(v.al) > n(was.al) ? 'Deposit allocated' : n(v.al) < n(was.al) ? 'Deposit allocation undone' : v.ig ? 'Deposit marked as not a client payment' : 'Deposit brought back', `${money(v.a)} on ${dmy(v.d)}: ${v.t}${n(v.al) > n(was.al) && v.how ? `. Matched ${{ manual: 'by hand', learnt: 'as the same payer as before' }[v.how] || 'by ' + v.how}` : ''}`, { cl, d: v.d });
   }
   if (r.id === 'mail') return A('Statement email setup changed', `automatic ${r.v.on ? 'on' : 'off'}`);
-  if (r.id === 'comm') return A('Commission changed', Object.entries((r.v || {}).r || {}).map(([n, l]) => [n, (o && o.v && o.v.r[n]) || [], l]).filter(([, a, l]) => JSON.stringify(a) !== JSON.stringify(l)).map(([n, , l]) => `${n} ${l[l.length - 1].p}% from ${l[l.length - 1].m}`).join(', '));
+  if (r.id === 'comm') return A('Commission changed', Object.entries((r.v || {}).r || {}).map(([n, l]) => [n, (o && o.v && o.v.r[n]) || [], l]).filter(([, a, l]) => JSON.stringify(a) !== JSON.stringify(l)).map(([n, , l]) => { const x = l[l.length - 1], c = commTxt({ t: num(x.t), w: x.w }); return `${n} ${x.p}%${c ? ' ' + c : ''} from ${x.m}`; }).join(', '));
   return A(act || { services: 'Rates changed', physios: 'Physio list changed', vat: 'VAT rate changed', hols: 'Extra holidays changed', invFrom: 'Invoice numbering changed', letter: 'Vital letterhead changed', letterA: 'Anita van der Lingen letterhead changed' }[r.id] || 'Setup changed', act && r.v ? r.v.n || '' : '');
 }
 function audit(list) { const ts = Date.now(), p = iso(new Date()).replace(/-/g, ''), l = [].concat(list).map(x => ({ id: p + '-' + uid(), ts, u: ts, by: U ? U.n : '', cl: '', d: '', t: '', py: '', det: '', ref: '', ...x })); l.forEach(r => S.a[r.id] = r); store.save('a', l); }
@@ -175,7 +190,7 @@ const lastInv = () => Math.max(usedInv(), cfg('invFrom', 1) - 1);
 const aPre = d => 'A' + d.slice(8) + d.slice(5, 7) + d.slice(0, 4);
 const nextInvNo = (ty = 'V', d = today()) => ty === 'V' ? 'V' + String(lastInv() + 1).padStart(5, '0') : aPre(d) + String(1 + Math.max(0, ...[...Object.values(S.i).map(v => v.no), ...Object.values(S.b).map(b => b.inv)].filter(n => n && n.startsWith(aPre(d))).map(n => +n.slice(9) || 0))).padStart(2, '0');
 const invKey = no => { const m = /^A(\d\d)(\d\d)(\d{4})(\d+)$/.exec(no); return m ? 'A' + m[3] + m[2] + m[1] + m[4].padStart(4, '0') : 'V' + String(vNum(no)).padStart(9, '0') + no; };
-const holdAll = () => { const c = {}; KINDS.forEach(k => c[k] = { ...S[k] }); return () => { KINDS.forEach(k => S[k] = c[k]); IX = null; }; };
+const holdAll = () => { const c = {}; KINDS.forEach(k => c[k] = { ...S[k] }); return () => { KINDS.forEach(k => S[k] = c[k]); IX = CX = null; }; };
 
 /* ---------- one physio, one client at a time ---------- */
 const endOf = b => b.e ? t2m(b.e) : t2m(b.t) + 45;
@@ -190,7 +205,7 @@ const clashOf = (b, also = []) => !b.t || !b.py || b.st === 'x' ? blockedFor(b) 
 
 function put(k, recs, at, act) {                              // save one or more records everywhere; at = 1 for workbook rows, so any later edit wins
   recs = [].concat(recs); const u = at || Date.now();
-  const notes = []; IX = null;
+  const notes = []; IX = CX = null;
   recs.forEach(r => {
     const o = S[k][r.id];
     if (!at) {
@@ -204,7 +219,7 @@ function put(k, recs, at, act) {                              // save one or mor
 const setCfg = (id, v, at) => put('g', { id, v }, at);
 const drop = (k, r) => put(k, { id: r.id, x: 1, ...(k === 'c' ? { n: r.n } : {}), ...(k === 'b' ? { d: r.d, l: [] } : {}) });
 function merge(from) {                                   // newest change of each record wins
-  let n = 0; IX = null;
+  let n = 0; IX = CX = null;
   for (const k of KINDS) for (const [id, r] of Object.entries(from[k] || {})) {
     if (!r || typeof r !== 'object' || !/^[\w-]+$/.test(id) || r.id !== id) continue;
     if (k === 'b' && r.m === 'On Account') Object.assign(r, { m: '', pd: 0, rd: '', rn: '' });      // on account is not a payment: the amount is still owed
