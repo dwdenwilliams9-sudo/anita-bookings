@@ -13,4 +13,5 @@ Live at `https://dwdenwilliams9-sudo.github.io/anita-bookings/`. Open it and cho
 - `core.js` – data model, rates and public holidays, storage and sync
 - `files.js` – Excel import and export, invoice and statement files
 - `app.js`, `app.css` – screens
+- `how-to-video.mp4`, `user-guide.pdf` – linked on the opening screen; made-up clients only
 - `vendor/` – ExcelJS 4.4.0 (MIT), jsPDF 2.5.2 (MIT), Carlito font (SIL OFL)

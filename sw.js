@@ -1,5 +1,5 @@
 /* App shell only: client records never pass through this cache. */
-const C='vital-bookings-40',F=['./','index.html','core.js','files.js','bank.js','app.js','app.css','logo.png','logo-vital.png','manifest.webmanifest','anita-icon-192.png','vendor/exceljs.min.js','vendor/jspdf.umd.min.js','vendor/fonts.js','vendor/pdf.min.js','vendor/pdf.worker.min.js','offline.html'];
+const C='vital-bookings-41',F=['./','index.html','core.js','files.js','bank.js','app.js','app.css','logo.png','logo-vital.png','manifest.webmanifest','anita-icon-192.png','vendor/exceljs.min.js','vendor/jspdf.umd.min.js','vendor/fonts.js','vendor/pdf.min.js','vendor/pdf.worker.min.js','offline.html'];
 /* Each version is stored whole and served from the device first, so the app opens at once with no, or bad, internet. */
 // Offline store of this app only. It is kept in this app's own database, not in the shared browser cache:
 // all apps on this web address share that cache, and another app's update could empty it.
@@ -15,5 +15,6 @@ const save=async f=>{const r=await fetch(at(f).href,{cache:'reload'});if(!r.ok)t
 const heal=async()=>{const h=new Set(await keysF());await Promise.all(F.filter(f=>f!=='./'&&!h.has(keyOf(at(f)))).map(save))};
 self.addEventListener('install',e=>e.waitUntil(Promise.all(F.filter(f=>f!=='./').map(save)).then(()=>self.skipWaiting())));
 self.addEventListener('activate',e=>e.waitUntil(keysF().then(ks=>tx('readwrite',s=>{ks.filter(k=>!String(k).startsWith(P0)).forEach(k=>s.delete(k))})).then(()=>caches.keys()).then(k=>Promise.all(k.filter(x=>x.startsWith('vital-bookings')).map(x=>caches.delete(x)))).then(()=>self.clients.claim())));
-self.addEventListener('fetch',e=>{const u=new URL(e.request.url);if(e.request.method!=='GET'||u.origin!==location.origin)return;
+self.addEventListener('fetch',e=>{const u=new URL(e.request.url);if(e.request.method!=='GET'||u.origin!==location.origin||/\.(mp4|pdf)$/.test(u.pathname))return; // the video and guide always come straight from the web
+
 e.respondWith((async()=>{const nav=e.request.mode==='navigate';if(nav)e.waitUntil(heal().catch(()=>{}));const f=await getF(keyOf(u))||(nav&&await getF(keyOf(at('index.html'))));return f?asRes(f):fetch(e.request)})())});
